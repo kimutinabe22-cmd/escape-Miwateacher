@@ -7,7 +7,336 @@
 <!-- フォント（オフラインでも代替フォントで動作します） -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<style>
+/* =========================================================
+   逃げろ！三輪先生 - スタイルシート
+   画面構成：canvas の上に HUD / タイトル等のオーバーレイを重ねる
+========================================================= */
+
+:root{
+  --font-main: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+  --font-pixel: "DotGothic16", "MS Gothic", monospace;
+  --c-bg: #101418;
+  --c-board: #1d3a2f;          /* 黒板グリーン */
+  --c-accent: #ffcf40;         /* チョークイエロー */
+  --c-danger: #ff4040;
+  --c-panel: rgba(12,16,22,.92);
+}
+
+*{ box-sizing: border-box; margin:0; padding:0; }
+
+html,body{
+  height:100%;
+  background: radial-gradient(1200px 700px at 50% 30%, #22303c 0%, var(--c-bg) 70%);
+  font-family: var(--font-main);
+  color:#eee;
+  overflow:hidden;
+}
+
+body{ display:flex; align-items:center; justify-content:center; }
+
+/* ---------- ゲーム枠 ---------- */
+#game-wrap{
+  position:relative;
+  width: min(100vw, calc(100vh * 960 / 576), 1100px);
+  aspect-ratio: 960/576;
+  box-shadow: 0 12px 60px rgba(0,0,0,.6);
+  border-radius: 8px;
+  overflow:hidden;
+  background:#000;
+}
+#game{ width:100%; height:100%; display:block; image-rendering: pixelated; touch-action:none; }
+
+.hidden{ display:none !important; }
+
+/* ---------- HUD ---------- */
+#hud{ position:absolute; inset:0; pointer-events:none; font-family:var(--font-pixel); }
+#hud-left{
+  position:absolute; top:10px; left:12px;
+  background:rgba(0,0,0,.55); padding:6px 12px; border-radius:8px;
+  border:1px solid rgba(255,255,255,.15);
+}
+#hud-stage{ font-size:clamp(14px,2.2vw,20px); color:var(--c-accent); letter-spacing:2px; }
+#hud-time{ font-size:clamp(12px,1.8vw,16px); color:#fff; }
+
+#hud-right{
+  position:absolute; top:10px; right:12px; text-align:right;
+  background:rgba(0,0,0,.55); padding:6px 12px; border-radius:8px;
+  border:1px solid rgba(255,255,255,.15);
+  min-width:200px;
+}
+#stamina-label{ font-size:11px; color:#9fd; text-align:left; }
+#stamina-bar{
+  width:190px; height:12px; background:#222; border-radius:6px;
+  border:1px solid #555; overflow:hidden; margin:2px 0 4px;
+}
+#stamina-fill{
+  height:100%; width:100%;
+  background:linear-gradient(90deg,#37d67a,#a3e635);
+  transition: width .08s linear;
+}
+#stamina-fill.low{ background:linear-gradient(90deg,#f43,#f80); animation:pulse .5s infinite alternate; }
+#hud-keys{ font-size:clamp(12px,1.8vw,16px); }
+#hud-obj{ font-size:clamp(11px,1.6vw,14px); color:#ffe08a; }
+
+#hud-items{
+  position:absolute; bottom:44px; left:50%; transform:translateX(-50%);
+  display:flex; gap:6px; font-size:clamp(11px,1.6vw,14px);
+}
+.item-chip{
+  background:rgba(0,0,0,.6); border:1px solid #556; padding:3px 10px; border-radius:14px; color:#cde;
+}
+.item-chip.sel{ border-color:var(--c-accent); color:var(--c-accent); box-shadow:0 0 8px rgba(255,207,64,.5); }
+
+#hud-hint{
+  position:absolute; bottom:8px; left:50%; transform:translateX(-50%);
+  background:rgba(0,0,0,.65); color:#dfe8ff;
+  font-size:clamp(11px,1.7vw,15px);
+  padding:5px 18px; border-radius:16px; white-space:nowrap;
+  border:1px solid rgba(255,255,255,.12);
+}
+
+/* ---------- スマホ用タッチコントロール ----------
+   PC(マウス操作)では常に非表示。タッチ操作可能な端末(pointer:coarse)でのみ表示する。
+   ゲームプレイ中(#touch-controlsに.hiddenが付いていない)だけ有効になる。 */
+#touch-controls{
+  position:absolute; inset:0; z-index:60;
+  display:none; pointer-events:none;
+}
+@media (hover:none) and (pointer:coarse){
+  #touch-controls:not(.hidden){ display:block; }
+}
+#touch-controls *{ pointer-events:auto; touch-action:none; -webkit-tap-highlight-color:transparent; user-select:none; }
+
+#tc-pause{
+  position:absolute; top:8px; left:50%; transform:translateX(-50%);
+  width:36px; height:36px; border-radius:50%;
+  background:rgba(0,0,0,.55); border:1px solid rgba(255,255,255,.28);
+  color:#fff; font-size:15px; display:flex; align-items:center; justify-content:center;
+}
+#tc-pause:active{ background:rgba(255,255,255,.28); }
+
+/* フローティングジョイスティック：触れた場所を中心に出現する */
+#tc-joy-zone{ position:absolute; left:0; bottom:0; width:48%; height:62%; }
+#tc-joy-base{
+  position:absolute; width:96px; height:96px; border-radius:50%;
+  background:rgba(255,255,255,.10); border:2px solid rgba(255,255,255,.32);
+  transform:translate(-50%,-50%); opacity:0; transition:opacity .12s;
+}
+#tc-joy-base.active{ opacity:1; }
+#tc-joy-knob{
+  position:absolute; left:50%; top:50%; width:44px; height:44px; border-radius:50%;
+  background:rgba(255,207,64,.85); border:2px solid rgba(255,255,255,.65);
+  transform:translate(-50%,-50%);
+  box-shadow:0 2px 10px rgba(0,0,0,.4);
+}
+
+#tc-actions{ position:absolute; right:12px; bottom:12px; width:170px; height:170px; }
+.tc-round{
+  position:absolute; width:58px; height:58px; border-radius:50%;
+  background:rgba(20,24,32,.62); border:2px solid rgba(255,255,255,.3);
+  color:#fff; font-size:19px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  font-family:var(--font-pixel);
+}
+.tc-round span{ font-size:9px; margin-top:1px; color:#dfe8ff; }
+.tc-round:active, .tc-round.active{ background:rgba(255,207,64,.4); border-color:var(--c-accent); }
+#tc-dash{ right:0; bottom:0; width:72px; height:72px; background:rgba(255,140,40,.32); border-color:#ffb060; }
+#tc-dash.active{ background:rgba(255,160,60,.65); }
+#tc-hide{ right:80px; bottom:4px; }
+#tc-use{ right:34px; bottom:78px; }
+#tc-swap{ right:114px; bottom:78px; width:44px; height:44px; font-size:14px; }
+
+#tc-rotate-hint{
+  position:absolute; top:52px; left:50%; transform:translateX(-50%);
+  background:rgba(0,0,0,.68); color:#ffe9a8; font-size:11px;
+  padding:4px 12px; border-radius:12px; white-space:nowrap; display:none; z-index:61;
+}
+@media (hover:none) and (pointer:coarse) and (orientation:portrait){
+  #tc-rotate-hint{ display:block; }
+}
+
+/* ---------- バナー・大テキスト・トースト ---------- */
+#banner{
+  position:absolute; top:64px; left:50%; transform:translateX(-50%);
+  background:rgba(20,24,40,.9); border:2px solid var(--c-accent);
+  color:#fff; padding:8px 26px; border-radius:10px;
+  font-size:clamp(13px,2vw,18px); font-family:var(--font-pixel);
+  animation: slideDown .3s ease-out; z-index:30; white-space:nowrap;
+}
+
+#bigtext{
+  position:absolute; top:38%; left:0; right:0; text-align:center;
+  font-family:var(--font-pixel);
+  font-size:clamp(26px,5.5vw,54px); font-weight:800;
+  color:#fff; text-shadow:0 0 12px #000, 3px 3px 0 #900;
+  z-index:40; pointer-events:none;
+  animation: bigPop .45s cubic-bezier(.2,2.4,.4,1);
+}
+#bigtext.danger{ color:#ff5050; animation: bigPop .35s cubic-bezier(.2,2.4,.4,1), shakeText .1s .3s 6; }
+#bigtext.happy{ color:var(--c-accent); }
+
+#toast{
+  position:absolute; bottom:70px; right:14px;
+  background:linear-gradient(135deg,#2d2a12,#171512);
+  border:2px solid var(--c-accent); color:#ffe9a8;
+  padding:10px 16px; border-radius:10px; font-size:clamp(12px,1.7vw,15px);
+  z-index:50; animation: slideLeft .35s ease-out;
+  box-shadow:0 4px 20px rgba(0,0,0,.6);
+}
+#toast b{ color:var(--c-accent); }
+
+#redflash{
+  position:absolute; inset:0; background:radial-gradient(circle,transparent 30%, rgba(255,0,0,.55) 100%);
+  opacity:0; pointer-events:none; z-index:35;
+}
+#redflash.flash{ animation: redflash .9s ease-out; }
+
+/* ---------- 画面（オーバーレイ）共通 ---------- */
+.screen{
+  position:absolute; inset:0; z-index:100;
+  display:flex; align-items:center; justify-content:center;
+  overflow-y:auto;
+}
+
+.panel-box{
+  background:var(--c-panel); border:2px solid #46586a; border-radius:14px;
+  padding:26px 34px; text-align:center; max-width:86%;
+  animation: popIn .3s cubic-bezier(.2,1.8,.4,1);
+  display:flex; flex-direction:column; gap:12px; align-items:center;
+}
+.panel-box h2{ font-family:var(--font-pixel); font-size:clamp(20px,3.4vw,32px); }
+
+/* ---------- ボタン ---------- */
+.btn{
+  font-family:var(--font-pixel); font-size:clamp(13px,1.9vw,17px);
+  background:#2b3a4a; color:#fff; border:2px solid #5a748c;
+  padding:8px 26px; border-radius:10px; cursor:pointer;
+  transition: transform .08s, background .15s, box-shadow .15s;
+  min-width:180px;
+}
+.btn:hover{ background:#3a5068; transform:translateY(-2px); box-shadow:0 4px 14px rgba(0,0,0,.5); }
+.btn:active{ transform:translateY(1px) scale(.97); }
+.btn-big{
+  background:linear-gradient(135deg,#c98514,#e8b400); border-color:#ffdf70;
+  color:#231a00; font-weight:800; font-size:clamp(15px,2.4vw,21px);
+  padding:12px 34px;
+}
+.btn-big:hover{ background:linear-gradient(135deg,#e8a41c,#ffd020); }
+.btn-small{ min-width:0; padding:5px 14px; font-size:13px; }
+
+/* ---------- タイトル画面 ---------- */
+#title{
+  background:
+    repeating-linear-gradient(0deg, transparent 0 30px, rgba(255,255,255,.025) 30px 31px),
+    radial-gradient(900px 500px at 50% 20%, #2a5142 0%, var(--c-board) 55%, #0e1f18 100%);
+  z-index:200;
+}
+.title-inner{ text-align:center; padding:18px 10px 26px; width:100%; max-width:640px; }
+#title-school{ font-size:clamp(30px,5vw,46px); cursor:pointer; user-select:none; transition:transform .1s; display:inline-block; }
+#title-school:active{ transform:scale(1.25) rotate(-8deg); }
+
+.game-title{
+  font-family:var(--font-pixel);
+  font-size:clamp(34px,7vw,64px); line-height:1.05; color:#fff;
+  text-shadow: 4px 4px 0 #a32, 0 0 26px rgba(255,80,40,.45);
+  margin:4px 0 2px;
+}
+.game-title span{ font-size:.55em; color:var(--c-accent); text-shadow:3px 3px 0 #732; }
+.title-sub{ color:#bfe8cf; font-size:clamp(12px,1.8vw,15px); letter-spacing:3px; margin-bottom:14px; }
+
+.title-form{ display:flex; flex-direction:column; gap:8px; align-items:center; margin-bottom:12px; }
+.title-form label{ font-size:13px; color:#cfe; }
+#name-input{
+  font-family:var(--font-main); font-size:clamp(15px,2.2vw,19px); text-align:center;
+  padding:8px 14px; border-radius:10px; border:2px solid #6a8; background:#0d1a14; color:#fff;
+  width:min(280px,70vw); outline:none;
+}
+#name-input:focus{ border-color:var(--c-accent); box-shadow:0 0 10px rgba(255,207,64,.4); }
+.hard-label{ font-size:13px; color:#fca; cursor:pointer; user-select:none; }
+
+.section-label{
+  font-family:var(--font-pixel); color:var(--c-accent); font-size:clamp(12px,1.8vw,15px);
+  margin-bottom:6px; letter-spacing:1px;
+}
+#stage-select-wrap{ margin:8px 0 12px; }
+#stage-select{ display:flex; flex-wrap:wrap; gap:6px; justify-content:center; max-width:520px; margin:0 auto; }
+.stage-btn{
+  font-family:var(--font-pixel); width:44px; height:44px; border-radius:8px;
+  border:2px solid #5a748c; background:#22303e; color:#fff; font-size:16px; cursor:pointer;
+  transition:transform .08s, background .15s; position:relative;
+}
+.stage-btn:hover{ background:#3a5068; transform:translateY(-2px); }
+.stage-btn.cleared{ border-color:#4c9; color:#8fd; }
+.stage-btn.locked{ opacity:.35; cursor:not-allowed; }
+.stage-btn.boss{ border-color:#f55; color:#faa; }
+
+.howto{
+  background:rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.15);
+  border-radius:12px; padding:12px 20px; text-align:left;
+  max-width:520px; margin:0 auto 10px; font-size:clamp(11px,1.6vw,14px);
+}
+.howto ul{ list-style:none; }
+.howto li{ padding:2px 0; color:#dfe8e0; }
+.howto b{ color:var(--c-accent); }
+
+.title-footer{ display:flex; gap:14px; justify-content:center; align-items:center; margin-top:4px; }
+#best-summary{ font-size:12px; color:#9fb; font-family:var(--font-pixel); }
+.asset-note{ margin-top:10px; font-size:10px; color:#7a8; }
+
+/* ---------- 実績 ---------- */
+#ach-panel{ background:rgba(0,0,0,.75); z-index:300; }
+#ach-list{ list-style:none; text-align:left; max-height:52vh; overflow-y:auto; min-width:min(440px,80vw); }
+#ach-list li{
+  padding:7px 10px; border-bottom:1px solid rgba(255,255,255,.1); font-size:13px; color:#889;
+}
+#ach-list li.unlocked{ color:#ffe9a8; }
+#ach-list li.unlocked b{ color:var(--c-accent); }
+#ach-list li b{ display:block; font-size:14px; }
+
+/* ---------- ステージ導入 ---------- */
+#stage-intro{ background:rgba(4,6,10,.82); z-index:150; pointer-events:none; }
+.intro-box{ text-align:center; animation: popIn .4s cubic-bezier(.2,1.8,.4,1); }
+#intro-title{
+  font-family:var(--font-pixel); font-size:clamp(30px,6vw,58px); color:var(--c-accent);
+  text-shadow:3px 3px 0 #532;
+}
+#intro-sub{ font-family:var(--font-pixel); font-size:clamp(16px,3vw,26px); color:#fff; margin:6px 0; }
+#intro-obj{ color:#9fd; font-size:clamp(13px,2vw,17px); }
+#intro-call{
+  margin-top:16px; font-family:var(--font-pixel);
+  font-size:clamp(18px,3.4vw,30px); color:#ff9;
+  animation: pulse .4s infinite alternate;
+}
+
+/* ---------- ゲームオーバー / クリア ---------- */
+#gameover{ background:rgba(30,0,0,.5); }
+.go-box{ border-color:#a33; }
+.go-box h2{ color:#ff5050; text-shadow:2px 2px 0 #500; }
+#go-sub{ color:#fbb; font-size:14px; }
+
+#clear{ background:rgba(0,20,10,.4); }
+.clear-box{ border-color:#3c8; }
+.clear-box h2{ color:#7fe0a0; }
+#clear-time{ font-family:var(--font-pixel); font-size:clamp(16px,2.6vw,22px); color:#fff; }
+#clear-best{ font-size:13px; color:#ffd76a; min-height:1.2em; }
+
+.allclear-box{ border-color:var(--c-accent); }
+.allclear-box h2{ color:var(--c-accent); }
+#ac-stats{ font-size:13px; color:#cfe; line-height:1.9; }
+#ac-msg{ font-family:var(--font-pixel); font-size:clamp(14px,2.2vw,19px); color:#fff; }
+
+.pause-keys{ font-size:11px; color:#8aa; }
+
+/* ---------- アニメーション ---------- */
+@keyframes popIn{ from{ transform:scale(.7); opacity:0; } to{ transform:scale(1); opacity:1; } }
+@keyframes slideDown{ from{ transform:translate(-50%,-24px); opacity:0; } to{ transform:translate(-50%,0); opacity:1; } }
+@keyframes slideLeft{ from{ transform:translateX(40px); opacity:0; } to{ transform:translateX(0); opacity:1; } }
+@keyframes pulse{ from{ opacity:1; } to{ opacity:.45; } }
+@keyframes bigPop{ from{ transform:scale(2.6); opacity:0; } to{ transform:scale(1); opacity:1; } }
+@keyframes shakeText{ 0%{ transform:translateX(-6px);} 50%{ transform:translateX(6px);} 100%{ transform:translateX(0);} }
+@keyframes redflash{ 0%{ opacity:1; } 100%{ opacity:0; } }
+
+</style>
 </head>
 <body>
 
@@ -157,6 +486,2033 @@
   </div>
 </div>
 
-<script src="game.js"></script>
+<script>
+'use strict';
+/* =========================================================
+   逃げろ！三輪先生 - 2Dステルスアクション
+   ---------------------------------------------------------
+   ファイル構成はこの1ファイルに集約。セクション一覧：
+     1. ユーティリティ
+     2. アセット読み込み（images / sounds、無ければ自動フォールバック）
+     3. サウンド合成（WebAudio による代替SE）
+     4. セーブデータ（localStorage）
+     5. 実績システム
+     6. 入力
+     7. ステージ定義（マップ）★新ステージはここに追加するだけ
+     8. マップ処理（読み込み・経路探索・視線判定）
+     9. ゲーム状態・カメラ
+    10. プレイヤー
+    11. 三輪先生AI（巡回/音反応/追跡/見失い）
+    12. アイテム・投擲物・イベントアクター
+    13. ノイズ（音）システム
+    14. ランダムイベント
+    15. パーティクル・演出
+    16. 描画
+    17. HUD更新
+    18. ゲームフロー（タイトル/開始/クリア/ゲームオーバー）
+    19. メインループ
+========================================================= */
+
+/* =========================================================
+   1. ユーティリティ
+========================================================= */
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const dist = (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1);
+// 角度を -PI..PI に正規化
+const angNorm = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+const fmtTime = t => {
+  const m = Math.floor(t / 60), s = Math.floor(t % 60), d = Math.floor((t % 1) * 10);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
+};
+
+const TILE = 32;
+const VIEW_W = 960, VIEW_H = 576;
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+
+/* =========================================================
+   2. アセット読み込み
+   assets/images/xxx.png が存在すれば自動で使用、無ければ図形描画
+========================================================= */
+const IMAGES = {};
+['player', 'miwa', 'classroom', 'hallway', 'locker', 'library', 'gym', 'school', 'goal']
+  .forEach(name => {
+    const img = new Image();
+    img.onload = () => { IMAGES[name] = img; };
+    img.onerror = () => {}; // 無ければ図形で代用
+    img.src = 'assets/images/' + name + '.png';
+  });
+
+// サウンド：assets/sounds/xxx.(mp3|wav|ogg) があれば使用
+const SOUNDS = {};
+['bgm', 'chime', 'alert', 'caught', 'clear', 'pickup', 'unlock', 'step',
+ 'broadcast', 'meow', 'slip', 'throw', 'hide', 'question']
+  .forEach(name => {
+    for (const ext of ['mp3', 'wav', 'ogg']) {
+      const a = new Audio();
+      a.oncanplaythrough = () => { if (!SOUNDS[name]) SOUNDS[name] = a; };
+      a.onerror = () => {};
+      a.src = `assets/sounds/${name}.${ext}`;
+    }
+  });
+
+/* =========================================================
+   3. サウンド合成（ファイルが無い時の代替SE）
+========================================================= */
+let actx = null;
+function audioCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!actx) actx = new AC();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+// 単音を鳴らす（slide: 周波数変化量）
+function tone(freq, dur, opt = {}) {
+  const ac = audioCtx(); if (!ac) return;
+  const { type = 'square', vol = 0.12, slide = 0, delay = 0 } = opt;
+  const t0 = ac.currentTime + delay;
+  const osc = ac.createOscillator(), g = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (slide) osc.frequency.linearRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(g); g.connect(ac.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.02);
+}
+// 代替SE定義
+const SFX = {
+  pickup()  { tone(880, .07, { type: 'triangle' }); tone(1320, .1, { type: 'triangle', delay: .07 }); },
+  unlock()  { tone(660, .08); tone(880, .08, { delay: .09 }); tone(1180, .16, { delay: .18, type: 'triangle' }); },
+  alert()   { tone(980, .12, { type: 'sawtooth', vol: .16 }); tone(760, .2, { type: 'sawtooth', vol: .13, delay: .1 }); },
+  question(){ tone(520, .09, { type: 'sine' }); tone(720, .12, { type: 'sine', delay: .11 }); },
+  caught()  { tone(240, .35, { type: 'sawtooth', vol: .2, slide: -140 }); tone(120, .6, { type: 'sawtooth', vol: .18, delay: .18, slide: -60 }); },
+  clear()   { [523, 659, 784, 1047].forEach((f, i) => tone(f, .18, { type: 'triangle', vol: .15, delay: i * .13 })); },
+  chime()   { [659, 523, 587, 392, 392, 587, 659, 523].forEach((f, i) => tone(f, .3, { type: 'sine', vol: .08, delay: i * .32 })); },
+  step()    { tone(150 + Math.random() * 50, .03, { type: 'triangle', vol: .045 }); },
+  heartbeat(){ tone(58, .09, { type: 'sine', vol: .3 }); tone(50, .12, { type: 'sine', vol: .22, delay: .15 }); },
+  slip()    { tone(1300, .28, { type: 'sine', vol: .18, slide: -1000 }); },
+  throw()   { tone(500, .07, { type: 'square', vol: .08, slide: 300 }); },
+  hide()    { tone(300, .08, { type: 'triangle', vol: .1 }); tone(200, .08, { type: 'triangle', vol: .08, delay: .06 }); },
+  meow()    { tone(880, .2, { type: 'sine', vol: .13, slide: -220 }); },
+  broadcast(){ [784, 659, 587, 784].forEach((f, i) => tone(f, .22, { type: 'sine', vol: .1, delay: i * .24 })); },
+};
+// SE再生：ファイル優先、無ければ合成音
+function playSE(name) {
+  const snd = SOUNDS[name];
+  if (snd) { const c = snd.cloneNode(); c.volume = 0.6; c.play().catch(() => {}); }
+  else if (SFX[name]) SFX[name]();
+}
+let bgmPlaying = null;
+function playBGM() {
+  if (SOUNDS.bgm && !bgmPlaying) {
+    bgmPlaying = SOUNDS.bgm; bgmPlaying.loop = true; bgmPlaying.volume = 0.35;
+    bgmPlaying.play().catch(() => {});
+  }
+}
+function stopBGM() { if (bgmPlaying) { bgmPlaying.pause(); bgmPlaying.currentTime = 0; bgmPlaying = null; } }
+
+/* =========================================================
+   4. セーブデータ
+========================================================= */
+const SAVE_KEY = 'miwaEscapeSaveV1';
+let save = {
+  name: '', cleared: 0, hard: false,
+  best: {}, bestHard: {},              // ステージ別ベストタイム
+  ach: {},                             // 実績
+  stats: { hides: 0, juice: 0, deaths: 0, clears: 0 },
+};
+function loadSave() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (d) save = Object.assign(save, d, { stats: Object.assign(save.stats, d.stats || {}) });
+  } catch (e) {}
+}
+function writeSave() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
+}
+
+/* =========================================================
+   5. 実績システム
+========================================================= */
+const ACHIEVEMENTS = [
+  { id: 'first',    name: 'はじめての脱出',     desc: 'ステージを1つクリアする' },
+  { id: 'all',      name: '完全下校',           desc: '全10ステージをクリアする' },
+  { id: 'speed',    name: '韋駄天',             desc: 'いずれかのステージを30秒以内でクリア' },
+  { id: 'hide15',   name: 'かくれんぼ名人',     desc: '合計15回隠れる' },
+  { id: 'slip',     name: 'ツルッ！',           desc: '消しゴムで三輪先生を転ばせる' },
+  { id: 'chalk',    name: '陽動作戦',           desc: 'チョークで三輪先生の気を引く' },
+  { id: 'ghost',    name: '気配ゼロ',           desc: '一度も追われずにステージクリア' },
+  { id: 'juice5',   name: 'ジュース大好き',     desc: 'ジュースを合計5本飲む' },
+  { id: 'golden',   name: '伝説の金ジュース',   desc: 'Stage10に隠された金のジュースを飲む' },
+  { id: 'hardboss', name: '真・放課後の覇者',   desc: 'ハードモードでStage10をクリア' },
+  { id: 'cat',      name: '猫の友達',           desc: 'タイトルの学校を10回つつく' },
+  { id: 'miwa',     name: '三輪先生!?',         desc: '？？？' },
+];
+let toastTimer = null;
+function unlockAch(id) {
+  if (save.ach[id]) return;
+  save.ach[id] = true; writeSave();
+  const a = ACHIEVEMENTS.find(x => x.id === id);
+  const el = $('toast');
+  el.innerHTML = `🏆 実績解除！<br><b>${a.name}</b>`;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  playSE('unlock');
+}
+
+/* =========================================================
+   6. 入力
+========================================================= */
+const keys = {};          // 押しっぱなし
+let pressed = new Set();  // このフレームで押された
+window.addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  if (!keys[e.code]) pressed.add(e.code);
+  keys[e.code] = true;
+  audioCtx(); // 初回操作でオーディオ解禁
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { if (game.state === 'play') pauseGame(); });
+
+/* ---------- スマホ用タッチ入力（keys/pressedへキーボードと同じ形で流し込む） ---------- */
+function simKeyDown(code) { if (!keys[code]) pressed.add(code); keys[code] = true; audioCtx(); }
+function simKeyUp(code) { keys[code] = false; }
+
+function bindTouchControls() {
+  const zone = $('tc-joy-zone'), base = $('tc-joy-base'), knob = $('tc-joy-knob');
+  let joyId = null, baseX = 0, baseY = 0;
+  const MAXR = 46;
+
+  // スティックの角度を8方向のWASD組み合わせに変換（キーボードの斜め移動と同じ仕組み）
+  function setDirKeys(dx, dy) {
+    keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = false;
+    if (Math.hypot(dx, dy) < 14) return;
+    const deg = Math.atan2(dy, dx) * 180 / Math.PI;
+    if (deg > -22.5 && deg <= 22.5) keys.KeyD = true;
+    else if (deg > 22.5 && deg <= 67.5) { keys.KeyD = true; keys.KeyS = true; }
+    else if (deg > 67.5 && deg <= 112.5) keys.KeyS = true;
+    else if (deg > 112.5 && deg <= 157.5) { keys.KeyS = true; keys.KeyA = true; }
+    else if (deg > 157.5 || deg <= -157.5) keys.KeyA = true;
+    else if (deg > -157.5 && deg <= -112.5) { keys.KeyA = true; keys.KeyW = true; }
+    else if (deg > -112.5 && deg <= -67.5) keys.KeyW = true;
+    else { keys.KeyW = true; keys.KeyD = true; }
+  }
+
+  zone.addEventListener('pointerdown', e => {
+    if (joyId !== null) return;
+    joyId = e.pointerId;
+    zone.setPointerCapture(joyId);
+    const rect = zone.getBoundingClientRect();
+    baseX = e.clientX - rect.left; baseY = e.clientY - rect.top;
+    base.style.left = baseX + 'px'; base.style.top = baseY + 'px';
+    base.classList.add('active');
+    knob.style.left = '50%'; knob.style.top = '50%';
+    audioCtx();
+    e.preventDefault();
+  });
+  zone.addEventListener('pointermove', e => {
+    if (e.pointerId !== joyId) return;
+    const rect = zone.getBoundingClientRect();
+    let dx = (e.clientX - rect.left) - baseX, dy = (e.clientY - rect.top) - baseY;
+    const mag = Math.hypot(dx, dy);
+    if (mag > MAXR) { dx = dx / mag * MAXR; dy = dy / mag * MAXR; }
+    knob.style.left = (48 + dx) + 'px'; knob.style.top = (48 + dy) + 'px';
+    setDirKeys(dx, dy);
+    e.preventDefault();
+  });
+  function endJoy(e) {
+    if (e.pointerId !== joyId) return;
+    joyId = null;
+    base.classList.remove('active');
+    keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = false;
+  }
+  zone.addEventListener('pointerup', endJoy);
+  zone.addEventListener('pointercancel', endJoy);
+
+  // ワンタップ系ボタン（隠れる/使う/切替/ポーズ）
+  function bindTap(id, code) {
+    const el = $(id);
+    el.addEventListener('pointerdown', e => { simKeyDown(code); e.preventDefault(); });
+    el.addEventListener('pointerup', () => simKeyUp(code));
+    el.addEventListener('pointercancel', () => simKeyUp(code));
+    el.addEventListener('pointerleave', () => simKeyUp(code));
+  }
+  bindTap('tc-hide', 'KeyE');
+  bindTap('tc-use', 'Space');
+  bindTap('tc-swap', 'KeyQ');
+  bindTap('tc-pause', 'Escape');
+
+  // ダッシュは押している間だけ有効
+  const dashBtn = $('tc-dash');
+  const dashOn = e => { keys.ShiftLeft = true; dashBtn.classList.add('active'); audioCtx(); e.preventDefault(); };
+  const dashOff = () => { keys.ShiftLeft = false; dashBtn.classList.remove('active'); };
+  dashBtn.addEventListener('pointerdown', dashOn);
+  dashBtn.addEventListener('pointerup', dashOff);
+  dashBtn.addEventListener('pointercancel', dashOff);
+  dashBtn.addEventListener('pointerleave', dashOff);
+}
+
+/* =========================================================
+   7. ステージ定義
+   ---------------------------------------------------------
+   マップ記号：
+     #=壁  B=障害物  .=床
+     P=開始位置  G=ゴール
+     L=ロッカー D=机 C=カーテン O=掃除道具入れ（隠れ場所）
+     K=鍵 J=ジュース T=チョーク E=消しゴム F=懐中電灯 S=金のジュース
+     1=三輪先生 2=足が速い三輪先生 3=視野が広い三輪先生 4=ラスボス三輪先生
+   ★行の長さは自動で揃えられるので、新ステージ追加も簡単
+========================================================= */
+// === STAGES_START ===
+const STAGES = [
+  { // Stage 1
+    name: 'STAGE 1', rooms: '教室 → 昇降口', theme: 'classroom',
+    needKeys: 0, dark: false, events: [],
+    hint: 'WASD移動 / Shiftダッシュ / Eで机やロッカーに隠れろ！',
+    map: [
+      "##############################",
+      "#P...D.D.D...#...........L..#",
+      "#............#...............#",
+      "#....D.D.D...#.....1.........#",
+      "#............#...............#",
+      "#####.####################..#",
+      "#............................#",
+      "#..C.....L...................#",
+      "#............#####..#####....#",
+      "#............#..J.......#....#",
+      "#............#..........#....#",
+      "#............###......###....#",
+      "#............................#",
+      "#...D.....T...............C..#",
+      "#...........................L#",
+      "#...####.####.####.####......#",
+      "#.G..........................#",
+      "##############################",
+    ],
+  },
+  { // Stage 2
+    name: 'STAGE 2', rooms: '図書室', theme: 'library',
+    needKeys: 0, dark: false, events: ['cat'],
+    hint: '本棚は視線を遮る。カーテン(C)も隠れ場所だ',
+    map: [
+      "##############################",
+      "#P...D....#..................#",
+      "#.........#...##########.....#",
+      "#....D....#...#........#.....#",
+      "#.........#...#.BB.BB..#.....#",
+      "#####.#####...#........#.....#",
+      "#.............#.BB.BB.1#.....#",
+      "#..T..........#........#.....#",
+      "#.............#.BB.BB..#.....#",
+      "#.............##....####.....#",
+      "#....######.................#",
+      "#....#....#.....C......C....#",
+      "#....#.J..#.................#",
+      "#....##.###.....L......L....#",
+      "#............................#",
+      "#..####.####.####.####......#",
+      "#....................G......#",
+      "##############################",
+    ],
+  },
+  { // Stage 3
+    name: 'STAGE 3', rooms: '理科室', theme: 'classroom',
+    needKeys: 1, dark: false, events: ['cat', 'ball'],
+    hint: '昇降口は施錠中…理科室エリアで鍵(K)を探せ！',
+    map: [
+      "##############################",
+      "#P...D.D..#..................#",
+      "#.........#....##########....#",
+      "#....D.D..#....#....O...#....#",
+      "#.........#....#........#....#",
+      "#####.#####....#..BB.BB.#....#",
+      "#..............#........#....#",
+      "#......3.......#.BB.BB..#....#",
+      "#..............##.....###....#",
+      "#............................#",
+      "#...######..######...........#",
+      "#...#....K......#.....C..C...#",
+      "#...#..BB.BB....#............#",
+      "#...##..########....L...L....#",
+      "#...................D...D....#",
+      "#..####.####.####.####.......#",
+      "#.....................G......#",
+      "##############################",
+    ],
+  },
+  { // Stage 4
+    name: 'STAGE 4', rooms: '体育館', theme: 'gym',
+    needKeys: 0, dark: false, events: ['chime', 'ball'],
+    hint: '先生が2人！体育館は見通しが良い。物陰を伝え',
+    map: [
+      "##############################",
+      "#P.........#.................#",
+      "#..D.D.....#..###########....#",
+      "#..........#..#..........#...#",
+      "#####.######..#....1......#..#",
+      "#.............#...........#..#",
+      "#....L........#...........#..#",
+      "#.............#.....2.....#..#",
+      "#.............#...........#..#",
+      "#.............####...######..#",
+      "#..T.........................#",
+      "#............................#",
+      "#....C.........BB....C.......#",
+      "#............................#",
+      "#..####.####.####.####.......#",
+      "#.G..........................#",
+      "#............................#",
+      "##############################",
+    ],
+  },
+  { // Stage 5
+    name: 'STAGE 5', rooms: '音楽室', theme: 'hallway',
+    needKeys: 0, dark: false, events: ['chime', 'cat', 'ball'], patrolFast: true,
+    hint: '巡回強化中！チョーク(Space)で音を出して先生を誘導しろ',
+    map: [
+      "##############################",
+      "#P....D....#........#....J...#",
+      "#..........#...2....#........#",
+      "#....D.....#........#...L....#",
+      "#####.######...##....##.....#",
+      "#............................#",
+      "#...######..######..######...#",
+      "#...#....#..#.O..#..#....#...#",
+      "#...#.T..#..#....#..#.BB.#...#",
+      "#...#....#..#....#..#....#...#",
+      "#...##.###..##.###..##.###...#",
+      "#............................#",
+      "#......1.....................#",
+      "#....C.........L.........C...#",
+      "#..####.####.####.####.......#",
+      "#.....................G......#",
+      "#............................#",
+      "##############################",
+    ],
+  },
+  { // Stage 6
+    name: 'STAGE 6', rooms: '停電した校舎', theme: 'hallway',
+    needKeys: 0, dark: true, events: ['cat'],
+    hint: '停電中…懐中電灯(F)を拾えば視界が広がる',
+    map: [
+      "##############################",
+      "#P.........#.................#",
+      "#..F.......#.......1.........#",
+      "#..D.D.....#.................#",
+      "#####.#####........#######...#",
+      "#............................#",
+      "#...######....#.....O...#....#",
+      "#...#..J.#....#..........#...#",
+      "#...#....#....#....3.....#...#",
+      "#...##.###....##......####...#",
+      "#............................#",
+      "#....L.........C.........L...#",
+      "#....T.......................#",
+      "#...####.####.####.####......#",
+      "#.G..........................#",
+      "#............................#",
+      "#............................#",
+      "##############################",
+    ],
+  },
+  { // Stage 7
+    name: 'STAGE 7', rooms: '放送室前', theme: 'classroom',
+    needKeys: 0, dark: false, events: ['chime'], broadcastEvery: 26,
+    hint: '校内放送が鳴ると先生は放送室へ向かう。その隙に進め！',
+    map: [
+      "##############################",
+      "#P...D.D...#.................#",
+      "#..........#....########.....#",
+      "#....D.D...#....#......#.....#",
+      "#..........#....#..2...#.....#",
+      "#####.#####.....#......#.....#",
+      "#...............##.#####.....#",
+      "#............................#",
+      "#....#####...#####...#####...#",
+      "#....#...#...#.C.#...#.T.#...#",
+      "#....#.L.#...#...#...#...#...#",
+      "#....##.##...##.##...##.##...#",
+      "#............................#",
+      "#.......3....................#",
+      "#....D.........C.........D...#",
+      "#..####.####.####.####.......#",
+      "#.....................G......#",
+      "##############################",
+    ],
+  },
+  { // Stage 8
+    name: 'STAGE 8', rooms: '文化祭準備中の校舎', theme: 'gym',
+    needKeys: 0, dark: false, events: ['ball', 'cat', 'chime'],
+    hint: '文化祭の準備で障害物だらけ。消しゴムで先生を転ばせろ！',
+    map: [
+      "##############################",
+      "#P.........#.................#",
+      "#..D.D.....#...BB....BB......#",
+      "#..........#.........1.......#",
+      "#####.#####....BB....BB......#",
+      "#............................#",
+      "#..BB...BB...................#",
+      "#............BB..E...BB......#",
+      "#....2.......................#",
+      "#..BB...BB.......C...........#",
+      "#............BB......BB......#",
+      "#....T.......................#",
+      "#........L...........L.......#",
+      "#..BB....BB....BB....BB......#",
+      "#............................#",
+      "#...####.####.####.####......#",
+      "#.G..........................#",
+      "##############################",
+    ],
+  },
+  { // Stage 9
+    name: 'STAGE 9', rooms: '職員室エリア', theme: 'library',
+    needKeys: 1, dark: false, events: ['chime', 'cat', 'ball', 'blackout'], patrolFast: true,
+    hint: '先生3人＋ランダム巡回。音を立てるな…',
+    map: [
+      "##############################",
+      "#P.........#.........#.......#",
+      "#..D.D.....#....1....#..K....#",
+      "#..........#.........#.......#",
+      "#####.#####....####.##.####..#",
+      "#............................#",
+      "#...######..######..######...#",
+      "#...#....#..#....#..#....#...#",
+      "#...#.O..#..#.2..#..#.C..#...#",
+      "#...#....#..#....#..#....#...#",
+      "#...##.###..##.###..##.###...#",
+      "#............................#",
+      "#........3...................#",
+      "#....L....T....E.........L...#",
+      "#..####.####.####.####.......#",
+      "#.....................G......#",
+      "#............................#",
+      "##############################",
+    ],
+  },
+  { // Stage 10
+    name: 'STAGE 10', rooms: '学校全体から脱出せよ', theme: 'school',
+    needKeys: 2, dark: false, events: ['chime', 'cat', 'ball', 'blackout'], broadcastEvery: 40,
+    boss: true,
+    hint: 'ラスボス三輪先生は勘が鋭い！鍵を2本集めて正門から脱出だ！',
+    map: [
+      "##############################################",
+      "#P....D.D....#.........#..........#..........#",
+      "#............#....C....#....BB....#....K.....#",
+      "#....D.D.....#.........#..........#..........#",
+      "#............#.........#....2.....#..........#",
+      "######.#######...#######..........###....####",
+      "#............................................#",
+      "#...L....T........C.........L........J...C...#",
+      "#............................................#",
+      "#....#######...##########...##########.......#",
+      "#....#.....#...#........#...#........#.......#",
+      "#....#..J..#...#..BB.BB.#...#...3....#...L...#",
+      "#....#.....#...#........#...#........#.......#",
+      "#....#.....#...#..BB.BB.#...#.....BB.#.......#",
+      "#....##.####...##......##...####.#####.......#",
+      "#............................................#",
+      "#..E......C..........4..............T........#",
+      "#............................................#",
+      "#....##########....#######....##########.....#",
+      "#....#........#....#.....#....#........#.....#",
+      "#....#...K....#....#..O..#....#...S....#.....#",
+      "#....#........#....#.....#....#........#.....#",
+      "#....###.######....##.####....######.###.....#",
+      "#............................................#",
+      "#...D....C....L....D....C....L....D....C.....#",
+      "#.......####........####........####.........#",
+      "#..................G.........................#",
+      "##############################################",
+    ],
+  },
+];
+// === STAGES_END ===
+
+// 先生タイプ定義（能力だけ違う三輪先生たち）
+const TEACHER_TYPES = {
+  '1': { label: '三輪先生',           color: '#8d6e63', speed: 52, chaseSpeed: 106, vision: 165, fov: 72,  r: 13 },
+  '2': { label: '足が速い三輪先生',   color: '#5c6bc0', speed: 76, chaseSpeed: 152, vision: 150, fov: 66,  r: 13 },
+  '3': { label: '視野が広い三輪先生', color: '#26a69a', speed: 50, chaseSpeed: 100, vision: 235, fov: 104, r: 13 },
+  '4': { label: 'ラスボス三輪先生',   color: '#b71c1c', speed: 80, chaseSpeed: 152, vision: 245, fov: 92,  r: 15, boss: true },
+};
+
+/* =========================================================
+   8. マップ処理
+========================================================= */
+const HIDE_TILES = { L: 'locker', D: 'desk', C: 'curtain', O: 'closet' };
+const ITEM_TILES = { K: 'key', J: 'juice', T: 'chalk', E: 'eraser', F: 'flashlight', S: 'golden' };
+
+let map = null; // { w, h, grid, hideSpots, goal, floorTiles }
+
+function loadMap(stage) {
+  const rows = stage.map.filter(r => r.length);
+  const w = Math.max(...rows.map(r => r.length));
+  const grid = [];           // 'wall' | 'obstacle' | 'floor'
+  const hideSpots = {};      // "tx,ty" -> type
+  const floorTiles = [];
+  let goal = null, start = null;
+  const teachers = [], items = [];
+
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y].padEnd(w, '#');
+    grid.push([]);
+    for (let x = 0; x < w; x++) {
+      const ch = row[x];
+      let cell = 'floor';
+      const cx = x * TILE + TILE / 2, cy = y * TILE + TILE / 2;
+      if (ch === '#') cell = 'wall';
+      else if (ch === 'B') cell = 'obstacle';
+      else {
+        floorTiles.push({ x, y });
+        if (ch === 'P') start = { x: cx, y: cy };
+        else if (ch === 'G') goal = { x: cx, y: cy, tx: x, ty: y };
+        else if (HIDE_TILES[ch]) hideSpots[x + ',' + y] = HIDE_TILES[ch];
+        else if (ITEM_TILES[ch]) items.push({ x: cx, y: cy, type: ITEM_TILES[ch], taken: false, bob: Math.random() * 6 });
+        else if (TEACHER_TYPES[ch]) teachers.push({ x: cx, y: cy, type: ch });
+      }
+      grid[y].push(cell);
+    }
+  }
+  map = { w, h: rows.length, grid, hideSpots, goal, floorTiles };
+  return { start, teachers, items };
+}
+
+const solidT = (tx, ty) => tx < 0 || ty < 0 || tx >= map.w || ty >= map.h || map.grid[ty][tx] !== 'floor';
+
+// 円と壁の衝突判定
+function circleHitsSolid(x, y, r) {
+  const x0 = Math.floor((x - r) / TILE), x1 = Math.floor((x + r) / TILE);
+  const y0 = Math.floor((y - r) / TILE), y1 = Math.floor((y + r) / TILE);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    if (!solidT(tx, ty)) continue;
+    const cx = clamp(x, tx * TILE, tx * TILE + TILE);
+    const cy = clamp(y, ty * TILE, ty * TILE + TILE);
+    if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
+  }
+  return false;
+}
+// 壁ずり移動
+function moveCircle(ent, dx, dy) {
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 3));
+  const sx = dx / steps, sy = dy / steps;
+  for (let i = 0; i < steps; i++) {
+    ent.x += sx; if (circleHitsSolid(ent.x, ent.y, ent.r)) ent.x -= sx;
+    ent.y += sy; if (circleHitsSolid(ent.x, ent.y, ent.r)) ent.y -= sy;
+  }
+}
+// 視線が通るか（壁に遮られないか）
+function hasLOS(x1, y1, x2, y2) {
+  const d = dist(x1, y1, x2, y2);
+  const n = Math.max(1, Math.ceil(d / 10));
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const tx = Math.floor(lerp(x1, x2, t) / TILE), ty = Math.floor(lerp(y1, y2, t) / TILE);
+    if (solidT(tx, ty)) return false;
+  }
+  return true;
+}
+// BFS経路探索（タイル単位）→ 中心座標の配列を返す
+function findPath(sx, sy, tx, ty) {
+  const stx = Math.floor(sx / TILE), sty = Math.floor(sy / TILE);
+  if (solidT(tx, ty) || solidT(stx, sty)) return null;
+  const W = map.w, H = map.h;
+  const prev = new Int32Array(W * H).fill(-2);
+  const q = [sty * W + stx];
+  prev[q[0]] = -1;
+  const target = ty * W + tx;
+  let found = q[0] === target;
+  while (q.length && !found) {
+    const cur = q.shift();
+    const cx = cur % W, cy = (cur / W) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, ny = cy + dy;
+      if (solidT(nx, ny)) continue;
+      const ni = ny * W + nx;
+      if (prev[ni] !== -2) continue;
+      prev[ni] = cur;
+      if (ni === target) { found = true; break; }
+      q.push(ni);
+    }
+  }
+  if (!found) return null;
+  const path = [];
+  let cur = target;
+  while (cur !== -1) {
+    path.push({ x: (cur % W) * TILE + TILE / 2, y: ((cur / W) | 0) * TILE + TILE / 2 });
+    cur = prev[cur];
+  }
+  path.reverse();
+  if (path.length > 1) path.shift(); // 現在タイルは除く
+  return path;
+}
+// 到達可能なランダム床タイル
+function randomPatrolPoint(fromX, fromY) {
+  for (let i = 0; i < 12; i++) {
+    const t = pick(map.floorTiles);
+    const p = findPath(fromX, fromY, t.x, t.y);
+    if (p && p.length > 2) return p;
+  }
+  return null;
+}
+
+/* =========================================================
+   9. ゲーム状態・カメラ
+========================================================= */
+const game = {
+  state: 'title',   // title | intro | play | pause | caught | clear
+  stageIdx: 0, stage: null, hard: false,
+  t: 0,             // ステージ経過時間
+  keysGot: 0,
+  teachers: [], items: [], erasers: [], projs: [], actors: [],
+  particles: [], screenParticles: [], floats: [],
+  dark: false, darkTimer: 0,
+  chimePause: 0,    // チャイムで先生が止まる残り時間
+  eventT: 0, broadcastT: 0,
+  shake: 0, danger: 0, heartT: 0,
+  wasChased: false, caughtT: 0, clearT: 0,
+  introT: 0, pausedFrom: null,
+  hintOverride: null, hintT: 0,
+};
+const cam = { x: 0, y: 0, scale: 1 };
+const userName = () => save.name || 'きみ';
+const hardMul = (v, m) => game.hard ? v * m : v;
+
+function updateCamera(dt) {
+  const mw = map.w * TILE, mh = map.h * TILE;
+  let targetScale = 1;
+  if (game.state === 'caught') targetScale = 2.1; // 見つかった演出ズーム
+  cam.scale = lerp(cam.scale, targetScale, dt * 4);
+  const vw = VIEW_W / cam.scale, vh = VIEW_H / cam.scale;
+  let tx = player.x - vw / 2, ty = player.y - vh / 2;
+  tx = mw < vw ? (mw - vw) / 2 : clamp(tx, 0, mw - vw);
+  ty = mh < vh ? (mh - vh) / 2 : clamp(ty, 0, mh - vh);
+  cam.x = lerp(cam.x, tx, Math.min(1, dt * 8));
+  cam.y = lerp(cam.y, ty, Math.min(1, dt * 8));
+}
+
+/* =========================================================
+   10. プレイヤー
+========================================================= */
+const player = {
+  x: 0, y: 0, r: 11,
+  face: 0,              // 向き（ラジアン）
+  stamina: 100, maxStamina: 100,
+  hidden: false, hideTile: null,
+  items: { chalk: 0, eraser: 0, juice: 0 },
+  sel: 0,               // 選択中アイテム
+  flashlight: false, golden: 0,
+  moving: false, dashing: false,
+  stepT: 0, noiseT: 0, walkAnim: 0,
+};
+const ITEM_ORDER = ['chalk', 'eraser', 'juice'];
+const ITEM_LABEL = { chalk: 'チョーク', eraser: '消しゴム', juice: 'ジュース' };
+
+function resetPlayer(start) {
+  Object.assign(player, {
+    x: start.x, y: start.y, face: 0, stamina: 100,
+    hidden: false, hideTile: null,
+    items: { chalk: 0, eraser: 0, juice: 0 }, sel: 0,
+    flashlight: false, golden: 0, moving: false, dashing: false,
+    stepT: 0, noiseT: 0, walkAnim: 0,
+  });
+}
+
+function playerTile() { return { tx: Math.floor(player.x / TILE), ty: Math.floor(player.y / TILE) }; }
+function onHideSpot() {
+  const { tx, ty } = playerTile();
+  return map.hideSpots[tx + ',' + ty] ? { tx, ty, type: map.hideSpots[tx + ',' + ty] } : null;
+}
+
+function updatePlayer(dt) {
+  // ---- 隠れる/出る ----
+  if (pressed.has('KeyE')) {
+    if (player.hidden) {
+      player.hidden = false; playSE('hide');
+    } else {
+      const spot = onHideSpot();
+      if (spot) {
+        player.hidden = true; player.hideTile = spot;
+        player.x = spot.tx * TILE + TILE / 2; player.y = spot.ty * TILE + TILE / 2;
+        playSE('hide');
+        save.stats.hides++; writeSave();
+        if (save.stats.hides >= 15) unlockAch('hide15');
+        // 至近距離で追跡中の先生には隠れた場所がバレる！
+        for (const t of game.teachers) {
+          if (t.state === 'chase' && dist(t.x, t.y, player.x, player.y) < 150) {
+            t.setFlush(spot);
+            floatText(t.x, t.y - 24, '見たぞ！', '#ff8080', 1.2);
+          }
+        }
+      }
+    }
+  }
+
+  // ---- アイテム切替 ----
+  if (pressed.has('KeyQ')) {
+    for (let i = 1; i <= 3; i++) {
+      const n = (player.sel + i) % 3;
+      if (player.items[ITEM_ORDER[n]] > 0) { player.sel = n; break; }
+    }
+  }
+  // ---- アイテム使用 ----
+  if (pressed.has('Space')) useItem();
+
+  if (player.hidden) {
+    player.stamina = clamp(player.stamina + 30 * dt, 0, player.maxStamina);
+    player.moving = false; player.dashing = false;
+    return;
+  }
+
+  // ---- 移動入力 ----
+  let dx = 0, dy = 0;
+  if (keys.KeyW || keys.ArrowUp) dy -= 1;
+  if (keys.KeyS || keys.ArrowDown) dy += 1;
+  if (keys.KeyA || keys.ArrowLeft) dx -= 1;
+  if (keys.KeyD || keys.ArrowRight) dx += 1;
+  const len = Math.hypot(dx, dy);
+  player.moving = len > 0;
+
+  const wantDash = (keys.ShiftLeft || keys.ShiftRight) && player.moving && player.stamina > 1;
+  player.dashing = wantDash;
+  let speed = player.dashing ? 190 : 118;
+  if (player.golden > 0) { speed *= 1.15; player.golden -= dt; }
+
+  if (player.moving) {
+    dx /= len; dy /= len;
+    player.face = Math.atan2(dy, dx);
+    moveCircle(player, dx * speed * dt, dy * speed * dt);
+    player.walkAnim += dt * (player.dashing ? 14 : 9);
+
+    // 足音SE
+    player.stepT -= dt;
+    if (player.stepT <= 0) { playSE('step'); player.stepT = player.dashing ? 0.24 : 0.4; }
+    // ダッシュは足音ノイズを出す（先生が反応）
+    if (player.dashing) {
+      player.noiseT -= dt;
+      if (player.noiseT <= 0) { emitNoise(player.x, player.y, 155, 'step'); player.noiseT = 0.3; }
+      if (Math.random() < dt * 12) spawnDust(player.x, player.y + 8);
+    }
+  }
+
+  // ---- スタミナ ----
+  if (player.dashing) player.stamina = clamp(player.stamina - hardMul(27, 1.2) * dt, 0, 100);
+  else player.stamina = clamp(player.stamina + (player.moving ? 15 : 28) * dt, 0, 100);
+  if (player.golden > 0) player.stamina = 100;
+
+  // ---- アイテム拾得 ----
+  for (const it of game.items) {
+    if (it.taken || dist(it.x, it.y, player.x, player.y) > 22) continue;
+    it.taken = true;
+    pickupItem(it);
+  }
+
+  // ---- ゴール判定 ----
+  const g = map.goal;
+  if (g && dist(player.x, player.y, g.x, g.y) < 26) {
+    if (game.keysGot >= game.stage.needKeys) stageClear();
+    else {
+      setHint(`🔒 鍵がかかっている！（あと${game.stage.needKeys - game.keysGot}本）`, 2);
+    }
+  }
+}
+
+function pickupItem(it) {
+  switch (it.type) {
+    case 'key':
+      game.keysGot++; playSE('unlock');
+      floatText(it.x, it.y - 14, '🔑 鍵を手に入れた！', '#ffd76a', 1.6);
+      break;
+    case 'juice': player.items.juice++; playSE('pickup'); floatText(it.x, it.y - 14, '🧃 ジュース', '#9f9', 1.2); break;
+    case 'chalk': player.items.chalk += 2; playSE('pickup'); floatText(it.x, it.y - 14, 'チョーク×2', '#fff', 1.2); break;
+    case 'eraser': player.items.eraser++; playSE('pickup'); floatText(it.x, it.y - 14, '消しゴム', '#acf', 1.2); break;
+    case 'flashlight':
+      player.flashlight = true; playSE('pickup');
+      floatText(it.x, it.y - 14, '🔦 懐中電灯！視界UP', '#ffb', 1.8);
+      break;
+    case 'golden':
+      player.golden = 10; player.stamina = 100; playSE('clear');
+      floatText(it.x, it.y - 14, '✨金のジュース！！✨', '#ffd700', 2.2);
+      unlockAch('golden');
+      break;
+  }
+}
+
+function useItem() {
+  const type = ITEM_ORDER[player.sel];
+  if (player.items[type] <= 0) {
+    // 持っている別アイテムに自動切替
+    const n = ITEM_ORDER.findIndex(t => player.items[t] > 0);
+    if (n >= 0) player.sel = n;
+    return;
+  }
+  if (type === 'juice') {
+    player.items.juice--; player.stamina = 100;
+    playSE('pickup');
+    floatText(player.x, player.y - 22, 'ゴクゴク…スタミナ回復！', '#9f9', 1.4);
+    save.stats.juice++; writeSave();
+    if (save.stats.juice >= 5) unlockAch('juice5');
+  } else if (type === 'chalk') {
+    player.items.chalk--;
+    playSE('throw');
+    game.projs.push({
+      x: player.x, y: player.y, r: 3,
+      vx: Math.cos(player.face) * 330, vy: Math.sin(player.face) * 330,
+      life: 0.75, type: 'chalk',
+    });
+  } else if (type === 'eraser') {
+    player.items.eraser--;
+    game.erasers.push({ x: player.x, y: player.y });
+    floatText(player.x, player.y - 22, '消しゴムを置いた', '#acf', 1.2);
+  }
+}
+
+/* =========================================================
+   11. 三輪先生AI
+   巡回 → (音を聞く) 調査 → (視認) 疑い上昇 → 追跡 → 見失い捜索 → 巡回
+========================================================= */
+class Teacher {
+  constructor(x, y, type) {
+    const t = TEACHER_TYPES[type];
+    this.x = x; this.y = y; this.type = type;
+    this.label = t.label; this.color = t.color; this.r = t.r;
+    this.boss = !!t.boss;
+    // ハードモード＆巡回強化ステージで能力アップ
+    const spdM = (game.hard ? 1.12 : 1) * (game.stage.patrolFast ? 1.12 : 1);
+    this.patrolSpeed = t.speed * spdM;
+    this.chaseSpeed = t.chaseSpeed * (game.hard ? 1.1 : 1);
+    this.vision = t.vision * (game.hard ? 1.15 : 1);
+    this.fov = t.fov * Math.PI / 180;
+    this.state = 'patrol';
+    this.path = null; this.pathI = 0;
+    this.face = rand(0, Math.PI * 2); this.targetFace = this.face;
+    this.suspicion = 0; this.questioned = false;
+    this.lastSeen = null; this.loseT = 0; this.lookT = 0;
+    this.stunT = 0; this.repathT = 0;
+    this.intuitionT = this.boss ? rand(9, 13) : 0;
+    this.moving = false; this.anim = Math.random() * 5;
+  }
+
+  // 隠れた場所がバレた時：その場所へ直行
+  setFlush(spot) {
+    this.state = 'flush';
+    this.path = findPath(this.x, this.y, spot.tx, spot.ty);
+    this.pathI = 0;
+    this.flushSpot = spot;
+  }
+
+  investigate(x, y, src) {
+    if (this.state === 'chase' || this.state === 'flush') return;
+    const p = findPath(this.x, this.y, Math.floor(x / TILE), Math.floor(y / TILE));
+    if (!p) return;
+    this.state = 'investigate'; this.path = p; this.pathI = 0; this.lookT = 0;
+    floatText(this.x, this.y - this.r - 14, '？', '#ffe08a', 1);
+    playSE('question');
+    if (src === 'chalk') unlockAch('chalk');
+  }
+
+  startChase() {
+    if (this.state !== 'chase') {
+      playSE('alert');
+      floatText(this.x, this.y - this.r - 16, '！', '#ff5050', 1);
+      floatText(this.x, this.y - this.r - 34,
+        pick(['こら！待ちなさい！', '廊下を走るなー！！', 'だれだ！？', 'みーつけた！']),
+        '#ffb0b0', 1.6);
+      game.shake = Math.max(game.shake, 5);
+      game.wasChased = true;
+    }
+    this.state = 'chase';
+    this.suspicion = 1;
+    this.repathT = 0;
+  }
+
+  canSeePlayer() {
+    if (player.hidden) return false;
+    const d = dist(this.x, this.y, player.x, player.y);
+    let range = this.vision;
+    if (game.dark) range *= 0.55; // 停電中は先生も見えにくい
+    if (d > range) return false;
+    // 至近距離は全方位で気付く
+    if (d > 40) {
+      const ang = Math.atan2(player.y - this.y, player.x - this.x);
+      if (Math.abs(angNorm(ang - this.face)) > this.fov / 2) return false;
+    }
+    return hasLOS(this.x, this.y, player.x, player.y);
+  }
+
+  followPath(dt, speed) {
+    this.moving = false;
+    if (!this.path || this.pathI >= this.path.length) return true; // 到着
+    const wp = this.path[this.pathI];
+    const d = dist(this.x, this.y, wp.x, wp.y);
+    if (d < 5) { this.pathI++; return this.pathI >= this.path.length; }
+    const ang = Math.atan2(wp.y - this.y, wp.x - this.x);
+    this.targetFace = ang;
+    this.x += Math.cos(ang) * speed * dt;
+    this.y += Math.sin(ang) * speed * dt;
+    this.moving = true;
+    this.anim += dt * speed / 12;
+    return false;
+  }
+
+  update(dt) {
+    // 転倒（消しゴム）
+    if (this.stunT > 0) { this.stunT -= dt; return; }
+    for (let i = game.erasers.length - 1; i >= 0; i--) {
+      const e = game.erasers[i];
+      if (dist(e.x, e.y, this.x, this.y) < this.r + 6) {
+        game.erasers.splice(i, 1);
+        this.stunT = 2.6;
+        playSE('slip');
+        floatText(this.x, this.y - this.r - 16, 'ツルッ！', '#8ff', 1.4);
+        spawnDust(this.x, this.y + 6); spawnDust(this.x, this.y + 6);
+        unlockAch('slip');
+        return;
+      }
+    }
+    // チャイム中は立ち止まる
+    if (game.chimePause > 0) {
+      this.targetFace += Math.sin(game.t * 2) * dt;
+      this.face = lerp(this.face, this.targetFace, dt * 3);
+      return;
+    }
+
+    // ---- 視認 → 疑い ----
+    const seen = this.canSeePlayer();
+    if (seen) {
+      const d = dist(this.x, this.y, player.x, player.y);
+      let rate = 3.2 - 2.1 * (d / this.vision);
+      if (player.dashing) rate *= 1.6;
+      if (this.state === 'investigate' || this.state === 'search') rate *= 1.5;
+      if (game.hard) rate *= 1.25;
+      this.suspicion = clamp(this.suspicion + rate * dt, 0, 1);
+      this.lastSeen = { x: player.x, y: player.y };
+      if (this.suspicion >= 1) this.startChase();
+      else if (this.suspicion > 0.3 && !this.questioned && this.state !== 'chase') {
+        this.questioned = true;
+        floatText(this.x, this.y - this.r - 14, '…ん？', '#ffe08a', 1);
+        // プレイヤーの方を向く
+        this.targetFace = Math.atan2(player.y - this.y, player.x - this.x);
+      }
+    } else {
+      this.suspicion = clamp(this.suspicion - 1.4 * dt, 0, 1);
+      if (this.suspicion < 0.2) this.questioned = false;
+    }
+
+    // ---- ボスの勘 ----
+    if (this.boss) {
+      this.intuitionT -= dt;
+      if (this.intuitionT <= 0) {
+        if (!player.hidden && this.state !== 'chase') {
+          const p = findPath(this.x, this.y, Math.floor(player.x / TILE), Math.floor(player.y / TILE));
+          if (p) {
+            this.state = 'investigate'; this.path = p; this.pathI = 0; this.lookT = 0;
+            showBanner('⚡ ラスボス三輪先生の勘が冴える…！', 2200);
+            playSE('question');
+          }
+          this.intuitionT = rand(11, 15);
+        } else this.intuitionT = 6;
+      }
+    }
+
+    // ---- 状態別行動 ----
+    switch (this.state) {
+      case 'patrol': {
+        if (!this.path || this.pathI >= this.path.length) {
+          this.path = randomPatrolPoint(this.x, this.y);
+          this.pathI = 0;
+        }
+        this.followPath(dt, this.patrolSpeed);
+        // 巡回中はゆっくり首を振る
+        if (!this.moving) this.targetFace += Math.sin(game.t * 1.5 + this.anim) * dt * 2;
+        break;
+      }
+      case 'investigate': {
+        const arrived = this.followPath(dt, this.patrolSpeed * 1.5);
+        if (arrived) {
+          this.lookT += dt;
+          this.targetFace += Math.sin(this.lookT * 3) * dt * 4; // キョロキョロ
+          if (this.lookT > 2.2) { this.state = 'patrol'; this.path = null; }
+        }
+        break;
+      }
+      case 'chase': {
+        if (seen) this.loseT = 0; else this.loseT += dt;
+        this.repathT -= dt;
+        if (this.repathT <= 0) {
+          const tgt = seen ? player : this.lastSeen;
+          this.path = findPath(this.x, this.y, Math.floor(tgt.x / TILE), Math.floor(tgt.y / TILE));
+          this.pathI = 0;
+          this.repathT = game.stage.patrolFast ? 0.3 : 0.45;
+        }
+        this.followPath(dt, this.chaseSpeed);
+        // 見失ったら捜索へ
+        if (this.loseT > 2.2) {
+          this.state = 'search'; this.lookT = 0;
+          this.path = this.lastSeen
+            ? findPath(this.x, this.y, Math.floor(this.lastSeen.x / TILE), Math.floor(this.lastSeen.y / TILE))
+            : null;
+          this.pathI = 0;
+          floatText(this.x, this.y - this.r - 16, 'どこへ行った…？', '#ffe08a', 1.6);
+        }
+        break;
+      }
+      case 'search': {
+        const arrived = this.followPath(dt, this.patrolSpeed * 1.4);
+        if (arrived) {
+          this.lookT += dt;
+          this.targetFace += Math.sin(this.lookT * 2.5) * dt * 5;
+          if (this.lookT > 2.6) {
+            this.state = 'patrol'; this.path = null;
+            floatText(this.x, this.y - this.r - 16, '気のせいか…', '#aac', 1.4);
+          }
+        }
+        break;
+      }
+      case 'flush': { // 隠れた場所がバレている
+        const arrived = this.followPath(dt, this.chaseSpeed);
+        if (arrived || dist(this.x, this.y, player.x, player.y) < 30) {
+          if (player.hidden && player.hideTile &&
+              this.flushSpot.tx === player.hideTile.tx && this.flushSpot.ty === player.hideTile.ty &&
+              dist(this.x, this.y, player.x, player.y) < 40) {
+            caught(this, '隠れているのがバレた！');
+          } else { this.state = 'search'; this.lookT = 0; }
+        }
+        break;
+      }
+    }
+
+    this.face = lerp(this.face, this.face + angNorm(this.targetFace - this.face), Math.min(1, dt * 7));
+
+    // ---- 捕獲判定 ----
+    if (!player.hidden && dist(this.x, this.y, player.x, player.y) < this.r + player.r + 2) {
+      caught(this, '三輪先生に見つかった！！');
+    }
+  }
+}
+
+/* =========================================================
+   12. 投擲物・イベントアクター（猫・ボール）
+========================================================= */
+function updateProjs(dt) {
+  for (let i = game.projs.length - 1; i >= 0; i--) {
+    const p = game.projs[i];
+    p.life -= dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const hitWall = circleHitsSolid(p.x, p.y, p.r);
+    if (hitWall || p.life <= 0) {
+      // チョークが落ちてカツーン！と音が鳴る
+      if (hitWall) { p.x -= p.vx * dt; p.y -= p.vy * dt; }
+      emitNoise(p.x, p.y, 290, 'chalk');
+      floatText(p.x, p.y - 8, 'カツーン！', '#fff', 1);
+      tone(1800, .05, { type: 'square', vol: .1 }); tone(1400, .08, { type: 'square', vol: .07, delay: .06 });
+      spawnDust(p.x, p.y);
+      game.projs.splice(i, 1);
+    }
+  }
+}
+
+function updateActors(dt) {
+  for (let i = game.actors.length - 1; i >= 0; i--) {
+    const a = game.actors[i];
+    a.life -= dt;
+    if (a.type === 'cat') {
+      a.x += a.vx * dt;
+      a.noiseT -= dt;
+      if (a.noiseT <= 0) { emitNoise(a.x, a.y, 130, 'cat'); a.noiseT = 1.2; }
+    } else if (a.type === 'ball') {
+      a.x += a.vx * dt; a.y += a.vy * dt;
+      a.vx *= (1 - dt * 0.9); a.vy *= (1 - dt * 0.9);
+      a.rot += dt * Math.hypot(a.vx, a.vy) / 10;
+      if (circleHitsSolid(a.x, a.y, 8) || Math.hypot(a.vx, a.vy) < 12) {
+        emitNoise(a.x, a.y, 210, 'ball');
+        floatText(a.x, a.y - 12, 'ポン…', '#cfc', 1);
+        a.vx = a.vy = 0; a.life = Math.min(a.life, 1.2);
+      }
+    }
+    if (a.life <= 0) game.actors.splice(i, 1);
+  }
+}
+
+/* =========================================================
+   13. ノイズシステム：音源の位置に先生が反応する
+========================================================= */
+function emitNoise(x, y, radius, src) {
+  const r = radius * (game.hard ? 1.1 : 1);
+  for (const t of game.teachers) {
+    if (dist(t.x, t.y, x, y) < r) t.investigate(x, y, src);
+  }
+  // 波紋エフェクト
+  game.particles.push({ type: 'ring', x, y, r: 6, maxR: radius * 0.55, life: 0.5, maxLife: 0.5 });
+}
+
+/* =========================================================
+   14. ランダムイベント
+========================================================= */
+const EVENTS = {
+  chime() {
+    showBanner('🔔 キーンコーンカーンコーン…', 2600);
+    playSE('chime');
+    game.chimePause = 2.4;
+    for (const t of game.teachers) floatText(t.x, t.y - 24, '♪', '#adf', 1.5);
+  },
+  broadcast() {
+    showBanner('📢 校内放送「三輪先生、職員室までお越しください」', 3000);
+    playSE('broadcast');
+    // 全先生がランダムな遠い場所へ向かう（隙が生まれる）
+    for (const t of game.teachers) {
+      if (t.state === 'chase' || t.state === 'flush') continue;
+      const tile = pick(map.floorTiles);
+      const p = findPath(t.x, t.y, tile.x, tile.y);
+      if (p) { t.state = 'investigate'; t.path = p; t.pathI = 0; t.lookT = -3; }
+    }
+  },
+  blackout() {
+    showBanner('⚡ 停電！視界が悪い…', 2600);
+    game.darkTimer = 9;
+    tone(120, .5, { type: 'sawtooth', vol: .12, slide: -60 });
+  },
+  cat() {
+    const rows = map.floorTiles.filter(t => t.x < 3);
+    const t = rows.length ? pick(rows) : pick(map.floorTiles);
+    game.actors.push({ type: 'cat', x: t.x * TILE, y: t.y * TILE + TILE / 2, vx: 240, life: map.w * TILE / 240 + 1, noiseT: 0 });
+    playSE('meow');
+    showBanner('🐈 猫が走っていった！', 2000);
+  },
+  ball() {
+    const t = pick(map.floorTiles);
+    const ang = rand(0, Math.PI * 2);
+    game.actors.push({ type: 'ball', x: t.x * TILE + 16, y: t.y * TILE + 16, vx: Math.cos(ang) * 170, vy: Math.sin(ang) * 170, rot: 0, life: 6 });
+    showBanner('⚽ どこからかボールが転がってきた…', 2000);
+  },
+};
+
+function updateEvents(dt) {
+  const st = game.stage;
+  // ランダムイベント
+  if (st.events.length) {
+    game.eventT -= dt;
+    if (game.eventT <= 0) {
+      EVENTS[pick(st.events)]();
+      game.eventT = game.hard ? rand(12, 20) : rand(16, 26);
+    }
+  }
+  // 定期的な校内放送（Stage7 / Stage10）
+  if (st.broadcastEvery) {
+    game.broadcastT -= dt;
+    if (game.broadcastT <= 0) { EVENTS.broadcast(); game.broadcastT = st.broadcastEvery; }
+  }
+  if (game.chimePause > 0) game.chimePause -= dt;
+  if (game.darkTimer > 0) {
+    game.darkTimer -= dt;
+    if (game.darkTimer <= 0 && !st.dark) showBanner('💡 電気が復旧した', 1500);
+  }
+  game.dark = st.dark || game.darkTimer > 0;
+}
+
+/* =========================================================
+   15. パーティクル・フロートテキスト・演出
+========================================================= */
+function floatText(x, y, text, color, life) {
+  game.floats.push({ x, y, text, color, life, maxLife: life });
+}
+function spawnDust(x, y) {
+  game.particles.push({
+    type: 'dust', x: x + rand(-4, 4), y: y + rand(-2, 2),
+    vx: rand(-15, 15), vy: rand(-25, -8), r: rand(2, 4), life: 0.5, maxLife: 0.5,
+  });
+}
+function spawnConfetti() {
+  const colors = ['#ff5252', '#ffd740', '#69f0ae', '#40c4ff', '#e040fb', '#fff176'];
+  for (let i = 0; i < 160; i++) {
+    game.screenParticles.push({
+      x: rand(0, VIEW_W), y: rand(-VIEW_H * 0.5, 0),
+      vx: rand(-40, 40), vy: rand(60, 190), rot: rand(0, 7), vr: rand(-6, 6),
+      w: rand(5, 9), h: rand(8, 14), color: pick(colors), life: rand(2.2, 3.4),
+    });
+  }
+}
+function updateParticles(dt) {
+  for (let i = game.particles.length - 1; i >= 0; i--) {
+    const p = game.particles[i];
+    p.life -= dt;
+    if (p.type === 'dust') { p.x += p.vx * dt; p.y += p.vy * dt; }
+    if (p.type === 'ring') p.r = lerp(p.maxR, 6, p.life / p.maxLife);
+    if (p.life <= 0) game.particles.splice(i, 1);
+  }
+  for (let i = game.screenParticles.length - 1; i >= 0; i--) {
+    const p = game.screenParticles[i];
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (p.life <= 0 || p.y > VIEW_H + 20) game.screenParticles.splice(i, 1);
+  }
+  for (let i = game.floats.length - 1; i >= 0; i--) {
+    const f = game.floats[i];
+    f.life -= dt; f.y -= 22 * dt;
+    if (f.life <= 0) game.floats.splice(i, 1);
+  }
+}
+
+let bannerTimer = null;
+function showBanner(text, ms) {
+  const el = $('banner');
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+let bigTimer = null;
+function showBig(text, cls, ms) {
+  const el = $('bigtext');
+  el.textContent = text;
+  el.className = cls || '';
+  el.classList.remove('hidden');
+  clearTimeout(bigTimer);
+  if (ms) bigTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+function setHint(text, sec) {
+  game.hintOverride = text; game.hintT = sec;
+}
+
+/* =========================================================
+   16. 描画
+========================================================= */
+// 停電用オフスクリーンキャンバス
+const fogCanvas = document.createElement('canvas');
+fogCanvas.width = VIEW_W; fogCanvas.height = VIEW_H;
+const fogCtx = fogCanvas.getContext('2d');
+
+const THEME_COLORS = {
+  classroom: { floor: '#cdbd97', wall: '#5d4a3a', line: 'rgba(120,90,60,.25)' },
+  library:   { floor: '#c5ad82', wall: '#4a3d30', line: 'rgba(100,80,50,.25)' },
+  gym:       { floor: '#d9a866', wall: '#54432e', line: 'rgba(140,100,50,.3)' },
+  hallway:   { floor: '#bfc4c9', wall: '#3e4750', line: 'rgba(90,100,110,.3)' },
+  school:    { floor: '#c9b998', wall: '#44404f', line: 'rgba(110,100,90,.25)' },
+};
+
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0b0d10';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  if (!map) return;
+
+  // カメラ + 画面揺れ
+  const shX = game.shake > 0 ? rand(-game.shake, game.shake) : 0;
+  const shY = game.shake > 0 ? rand(-game.shake, game.shake) : 0;
+  ctx.setTransform(cam.scale, 0, 0, cam.scale, -cam.x * cam.scale + shX, -cam.y * cam.scale + shY);
+
+  const theme = THEME_COLORS[game.stage.theme] || THEME_COLORS.classroom;
+  const themeImg = IMAGES[game.stage.theme];
+
+  // 可視タイル範囲だけ描画
+  const x0 = Math.max(0, Math.floor(cam.x / TILE) - 1), x1 = Math.min(map.w - 1, Math.ceil((cam.x + VIEW_W / cam.scale) / TILE) + 1);
+  const y0 = Math.max(0, Math.floor(cam.y / TILE) - 1), y1 = Math.min(map.h - 1, Math.ceil((cam.y + VIEW_H / cam.scale) / TILE) + 1);
+
+  // ---- 床 ----
+  if (themeImg) {
+    const pat = ctx.createPattern(themeImg, 'repeat');
+    ctx.fillStyle = pat;
+  } else ctx.fillStyle = theme.floor;
+  ctx.fillRect(x0 * TILE, y0 * TILE, (x1 - x0 + 1) * TILE, (y1 - y0 + 1) * TILE);
+  if (!themeImg) {
+    ctx.strokeStyle = theme.line; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = x0; x <= x1; x++) { ctx.moveTo(x * TILE, y0 * TILE); ctx.lineTo(x * TILE, (y1 + 1) * TILE); }
+    for (let y = y0; y <= y1; y++) { ctx.moveTo(x0 * TILE, y * TILE); ctx.lineTo((x1 + 1) * TILE, y * TILE); }
+    ctx.stroke();
+  }
+
+  // ---- タイル（壁・障害物・隠れ場所・ゴール） ----
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const cell = map.grid[ty][tx];
+    const px = tx * TILE, py = ty * TILE;
+    if (cell === 'wall') {
+      ctx.fillStyle = theme.wall;
+      ctx.fillRect(px, py, TILE, TILE);
+      // 立体感：下側が床なら明るい縁
+      if (ty + 1 < map.h && map.grid[ty + 1][tx] === 'floor') {
+        ctx.fillStyle = 'rgba(255,255,255,.12)';
+        ctx.fillRect(px, py + TILE - 4, TILE, 4);
+      }
+    } else if (cell === 'obstacle') {
+      drawCrate(px, py);
+    } else {
+      const hide = map.hideSpots[tx + ',' + ty];
+      if (hide) drawHideSpot(hide, px, py, tx, ty);
+    }
+  }
+  drawGoal();
+
+  // ---- アイテム ----
+  for (const it of game.items) {
+    if (it.taken) continue;
+    const bob = Math.sin(game.t * 3 + it.bob) * 3;
+    drawItem(it.type, it.x, it.y + bob);
+  }
+
+  // ---- 消しゴム・チョーク・アクター ----
+  for (const e of game.erasers) {
+    ctx.fillStyle = '#e8f0ff'; ctx.fillRect(e.x - 6, e.y - 4, 12, 8);
+    ctx.fillStyle = '#4a68b0'; ctx.fillRect(e.x - 6, e.y - 4, 12, 3);
+  }
+  for (const p of game.projs) {
+    ctx.fillStyle = '#fff'; ctx.fillRect(p.x - 4, p.y - 2, 8, 4);
+  }
+  for (const a of game.actors) {
+    ctx.font = '22px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (a.type === 'cat') ctx.fillText('🐈', a.x, a.y - 4);
+    else if (a.type === 'ball') {
+      ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(a.rot); ctx.fillText('⚽', 0, 0); ctx.restore();
+    }
+  }
+
+  // ---- 先生（視界→本体の順） ----
+  for (const t of game.teachers) drawVisionCone(t);
+  for (const t of game.teachers) drawTeacher(t);
+
+  // ---- プレイヤー ----
+  drawPlayer();
+
+  // ---- パーティクル・フロートテキスト ----
+  for (const p of game.particles) {
+    const a = p.life / p.maxLife;
+    if (p.type === 'dust') {
+      ctx.fillStyle = `rgba(210,200,180,${a * 0.7})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+    } else if (p.type === 'ring') {
+      ctx.strokeStyle = `rgba(255,255,255,${a * 0.5})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.stroke();
+    }
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const f of game.floats) {
+    const a = clamp(f.life / f.maxLife * 2, 0, 1);
+    ctx.font = 'bold 13px "DotGothic16", monospace';
+    ctx.fillStyle = 'rgba(0,0,0,' + a * 0.6 + ')';
+    ctx.fillText(f.text, f.x + 1, f.y + 1);
+    ctx.fillStyle = f.color.startsWith('rgba') ? f.color : hexA(f.color, a);
+    ctx.fillText(f.text, f.x, f.y);
+  }
+
+  // ---- スクリーン空間の描画 ----
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  // 停電の暗闇
+  if (game.dark) drawDarkness();
+
+  // 危険ビネット（先生が近い）
+  if (game.danger > 0 && game.state === 'play') {
+    const pulse = 0.5 + 0.5 * Math.sin(game.t * 8);
+    const a = game.danger * (0.25 + 0.2 * pulse);
+    const grad = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.35, VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.75);
+    grad.addColorStop(0, 'rgba(255,0,0,0)');
+    grad.addColorStop(1, `rgba(255,0,0,${a})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+
+  // 紙吹雪
+  for (const p of game.screenParticles) {
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = clamp(p.life, 0, 1);
+    ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function drawCrate(px, py) {
+  ctx.fillStyle = '#a5732f';
+  ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
+  ctx.strokeStyle = '#6d4a1c'; ctx.lineWidth = 2;
+  ctx.strokeRect(px + 3, py + 3, TILE - 6, TILE - 6);
+  ctx.beginPath();
+  ctx.moveTo(px + 3, py + 3); ctx.lineTo(px + TILE - 3, py + TILE - 3);
+  ctx.moveTo(px + TILE - 3, py + 3); ctx.lineTo(px + 3, py + TILE - 3);
+  ctx.stroke();
+}
+
+function drawHideSpot(type, px, py, tx, ty) {
+  const hiddenHere = player.hidden && player.hideTile && player.hideTile.tx === tx && player.hideTile.ty === ty;
+  ctx.save();
+  if (type === 'locker') {
+    if (IMAGES.locker) ctx.drawImage(IMAGES.locker, px + 2, py - 6, TILE - 4, TILE + 6);
+    else {
+      ctx.fillStyle = '#456080'; ctx.fillRect(px + 4, py - 4, TILE - 8, TILE + 2);
+      ctx.fillStyle = '#2d4258'; ctx.fillRect(px + 6, py, TILE - 12, 4);
+      ctx.fillRect(px + 6, py + 7, TILE - 12, 4);
+      ctx.fillStyle = '#8fb'; ctx.fillRect(px + TILE - 11, py + 15, 3, 6);
+    }
+  } else if (type === 'desk') {
+    ctx.fillStyle = '#8a6236'; ctx.fillRect(px + 3, py + 6, TILE - 6, TILE - 14);
+    ctx.fillStyle = '#6b4a26';
+    ctx.fillRect(px + 4, py + TILE - 8, 4, 6); ctx.fillRect(px + TILE - 8, py + TILE - 8, 4, 6);
+    ctx.fillStyle = 'rgba(255,255,255,.15)'; ctx.fillRect(px + 3, py + 6, TILE - 6, 3);
+  } else if (type === 'curtain') {
+    ctx.fillStyle = '#3f8f7f';
+    ctx.beginPath();
+    ctx.moveTo(px + 2, py + 2);
+    for (let i = 0; i <= 6; i++) ctx.lineTo(px + 2 + i * (TILE - 4) / 6, py + 2 + (i % 2 ? 4 : 0));
+    ctx.lineTo(px + TILE - 2, py + TILE - 2); ctx.lineTo(px + 2, py + TILE - 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.12)';
+    for (let i = 0; i < 3; i++) ctx.fillRect(px + 6 + i * 8, py + 4, 2, TILE - 8);
+  } else if (type === 'closet') {
+    ctx.fillStyle = '#7d858d'; ctx.fillRect(px + 3, py - 2, TILE - 6, TILE);
+    ctx.strokeStyle = '#535a61'; ctx.lineWidth = 2;
+    ctx.strokeRect(px + 5, py, TILE - 10, TILE - 4);
+    ctx.beginPath(); ctx.moveTo(px + TILE / 2, py); ctx.lineTo(px + TILE / 2, py + TILE - 4); ctx.stroke();
+    ctx.fillStyle = '#c8a'; ctx.fillRect(px + TILE / 2 - 5, py + 12, 3, 5); // 取っ手
+  }
+  // 隠れている場所に目が覗く演出
+  if (hiddenHere) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(px + TILE / 2 - 4, py + 12, 2, 0, 7);
+    ctx.arc(px + TILE / 2 + 4, py + 12, 2, 0, 7);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGoal() {
+  const g = map.goal; if (!g) return;
+  const locked = game.keysGot < game.stage.needKeys;
+  const px = g.tx * TILE, py = g.ty * TILE;
+  const pulse = 0.6 + 0.4 * Math.sin(game.t * 4);
+  if (!locked) {
+    // 光る演出
+    const grad = ctx.createRadialGradient(g.x, g.y, 4, g.x, g.y, 34);
+    grad.addColorStop(0, `rgba(120,255,170,${0.5 * pulse})`);
+    grad.addColorStop(1, 'rgba(120,255,170,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(px - 16, py - 16, TILE + 32, TILE + 32);
+  }
+  if (IMAGES.goal) ctx.drawImage(IMAGES.goal, px, py - 8, TILE, TILE + 8);
+  else {
+    ctx.fillStyle = locked ? '#666' : '#2e8b57';
+    ctx.fillRect(px + 3, py - 6, TILE - 6, TILE + 4);
+    ctx.fillStyle = locked ? '#444' : '#9fdcb0';
+    ctx.fillRect(px + 7, py - 2, TILE - 14, TILE - 8);
+    ctx.font = '13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(locked ? '🔒' : 'EXIT', px + TILE / 2, py + TILE / 2 - 2);
+  }
+}
+
+function drawItem(type, x, y) {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // 光彩
+  const grad = ctx.createRadialGradient(x, y, 2, x, y, 16);
+  grad.addColorStop(0, 'rgba(255,255,200,.35)'); grad.addColorStop(1, 'rgba(255,255,200,0)');
+  ctx.fillStyle = grad; ctx.fillRect(x - 16, y - 16, 32, 32);
+  if (type === 'chalk') {
+    ctx.fillStyle = '#fff'; ctx.fillRect(x - 6, y - 2, 12, 5);
+    ctx.fillStyle = '#ffd'; ctx.fillRect(x - 6, y - 2, 12, 2);
+  } else if (type === 'eraser') {
+    ctx.fillStyle = '#e8f0ff'; ctx.fillRect(x - 8, y - 5, 16, 10);
+    ctx.fillStyle = '#4a68b0'; ctx.fillRect(x - 8, y - 5, 16, 4);
+  } else {
+    const emoji = { key: '🔑', juice: '🧃', flashlight: '🔦', golden: '🏆' }[type] || '❓';
+    ctx.font = '18px serif';
+    ctx.fillText(emoji, x, y);
+    if (type === 'golden') {
+      ctx.font = '10px serif';
+      ctx.fillText('✨', x - 12, y - 10); ctx.fillText('✨', x + 12, y - 6);
+    }
+  }
+}
+
+// 視界コーン（レイキャストで壁に沿って描く）
+function drawVisionCone(t) {
+  if (t.stunT > 0) return;
+  let range = t.vision * (game.dark ? 0.55 : 1);
+  const chase = t.state === 'chase' || t.state === 'flush';
+  const rays = 26;
+  ctx.beginPath();
+  ctx.moveTo(t.x, t.y);
+  for (let i = 0; i <= rays; i++) {
+    const a = t.face - t.fov / 2 + (t.fov * i / rays);
+    let d = 0;
+    const step = 10;
+    while (d < range) {
+      d += step;
+      const rx = t.x + Math.cos(a) * d, ry = t.y + Math.sin(a) * d;
+      if (solidT(Math.floor(rx / TILE), Math.floor(ry / TILE))) break;
+    }
+    ctx.lineTo(t.x + Math.cos(a) * d, t.y + Math.sin(a) * d);
+  }
+  ctx.closePath();
+  const alpha = chase ? 0.22 : 0.13 + t.suspicion * 0.08;
+  ctx.fillStyle = chase ? `rgba(255,70,50,${alpha})` : `rgba(255,220,90,${alpha})`;
+  ctx.fill();
+}
+
+function drawTeacher(t) {
+  const bob = t.moving ? Math.sin(t.anim * 2) * 2 : 0;
+  const y = t.y + bob;
+  ctx.save();
+  // ボスのオーラ
+  if (t.boss) {
+    const pulse = 0.5 + 0.5 * Math.sin(game.t * 5);
+    ctx.strokeStyle = `rgba(255,40,40,${0.35 + 0.3 * pulse})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(t.x, y, t.r + 6 + pulse * 3, 0, 7); ctx.stroke();
+  }
+  if (t.stunT > 0) { ctx.translate(t.x, y); ctx.rotate(Math.PI / 2); ctx.translate(-t.x, -y); }
+
+  if (IMAGES.miwa) {
+    const s = t.boss ? 44 : 34;
+    ctx.drawImage(IMAGES.miwa, t.x - s / 2, y - s / 2, s, s);
+  } else {
+    // 体
+    ctx.fillStyle = t.color;
+    ctx.beginPath(); ctx.arc(t.x, y + 3, t.r, 0, 7); ctx.fill();
+    // ジャージの襟
+    ctx.fillStyle = 'rgba(255,255,255,.3)';
+    ctx.fillRect(t.x - t.r + 3, y + 1, (t.r - 3) * 2, 3);
+    // 頭
+    ctx.fillStyle = '#f0c8a0';
+    ctx.beginPath(); ctx.arc(t.x, y - t.r + 2, t.r - 4, 0, 7); ctx.fill();
+    // 髪
+    ctx.fillStyle = t.boss ? '#402020' : '#403830';
+    ctx.beginPath(); ctx.arc(t.x, y - t.r, t.r - 4, Math.PI, Math.PI * 2); ctx.fill();
+    // メガネ（三輪先生の証）
+    const ex = Math.cos(t.face) * 2, ey = Math.sin(t.face) * 1.5;
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(t.x - 4 + ex, y - t.r + 2 + ey, 3, 0, 7);
+    ctx.moveTo(t.x + 7 + ex, y - t.r + 2 + ey);
+    ctx.arc(t.x + 4 + ex, y - t.r + 2 + ey, 3, 0, 7);
+    ctx.moveTo(t.x - 1 + ex, y - t.r + 2 + ey); ctx.lineTo(t.x + 1 + ex, y - t.r + 2 + ey);
+    ctx.stroke();
+    // ボスはネクタイ
+    if (t.boss) { ctx.fillStyle = '#ffcf40'; ctx.fillRect(t.x - 2, y - 2, 4, 9); }
+  }
+  ctx.restore();
+
+  // 疑いゲージ
+  if (t.suspicion > 0.05 && t.state !== 'chase' && t.stunT <= 0) {
+    const w = 24;
+    ctx.fillStyle = 'rgba(0,0,0,.5)';
+    ctx.fillRect(t.x - w / 2, t.y - t.r - 14, w, 4);
+    ctx.fillStyle = t.suspicion > 0.7 ? '#ff5050' : '#ffd040';
+    ctx.fillRect(t.x - w / 2, t.y - t.r - 14, w * t.suspicion, 4);
+  }
+  // 状態アイコン
+  ctx.font = 'bold 15px "DotGothic16", monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (t.stunT > 0) ctx.fillText('💫', t.x, t.y - t.r - 12);
+  else if (t.state === 'chase' || t.state === 'flush') { ctx.fillStyle = '#ff4040'; ctx.fillText('！', t.x, t.y - t.r - 12); }
+  else if (t.state === 'investigate' || t.state === 'search') { ctx.fillStyle = '#ffd040'; ctx.fillText('？', t.x, t.y - t.r - 12); }
+}
+
+function drawPlayer() {
+  if (player.hidden) return; // 隠れ場所の方で目を描画
+  const bob = player.moving ? Math.sin(player.walkAnim) * 2 : 0;
+  const y = player.y + bob;
+  if (IMAGES.player) {
+    ctx.drawImage(IMAGES.player, player.x - 15, y - 15, 30, 30);
+  } else {
+    // 影
+    ctx.fillStyle = 'rgba(0,0,0,.25)';
+    ctx.beginPath(); ctx.ellipse(player.x, player.y + 10, 9, 4, 0, 0, 7); ctx.fill();
+    // 体（パーカー）
+    ctx.fillStyle = player.golden > 0 ? '#e8b400' : '#3d6ef0';
+    ctx.beginPath(); ctx.arc(player.x, y + 3, player.r, 0, 7); ctx.fill();
+    // リュック
+    const bx = -Math.cos(player.face) * 6, by = -Math.sin(player.face) * 6;
+    ctx.fillStyle = '#c04848';
+    ctx.beginPath(); ctx.arc(player.x + bx, y + 3 + by, 5, 0, 7); ctx.fill();
+    // 頭
+    ctx.fillStyle = '#ffd9b0';
+    ctx.beginPath(); ctx.arc(player.x, y - 7, 7, 0, 7); ctx.fill();
+    ctx.fillStyle = '#5d4030';
+    ctx.beginPath(); ctx.arc(player.x, y - 9, 7, Math.PI, Math.PI * 2); ctx.fill();
+    // 目（向いてる方向）
+    const ex = Math.cos(player.face) * 2.5, ey = Math.sin(player.face) * 2;
+    ctx.fillStyle = '#222';
+    ctx.beginPath();
+    ctx.arc(player.x - 2 + ex, y - 6 + ey, 1.3, 0, 7);
+    ctx.arc(player.x + 2 + ex, y - 6 + ey, 1.3, 0, 7);
+    ctx.fill();
+  }
+  // 隠れ場所プロンプト
+  if (!player.hidden && onHideSpot() && game.state === 'play') {
+    ctx.font = 'bold 12px "DotGothic16", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(player.x - 34, player.y - 34, 68, 15);
+    ctx.fillStyle = '#ffe08a';
+    ctx.fillText('[E] 隠れる', player.x, player.y - 26);
+  }
+}
+
+function drawDarkness() {
+  fogCtx.clearRect(0, 0, VIEW_W, VIEW_H);
+  fogCtx.globalCompositeOperation = 'source-over';
+  fogCtx.fillStyle = 'rgba(2,4,14,0.93)';
+  fogCtx.fillRect(0, 0, VIEW_W, VIEW_H);
+  fogCtx.globalCompositeOperation = 'destination-out';
+  const holes = [{ x: player.x, y: player.y, r: player.flashlight ? 250 : 135 }];
+  for (const t of game.teachers) holes.push({ x: t.x, y: t.y, r: 70 });
+  for (const h of holes) {
+    const sx = (h.x - cam.x) * cam.scale, sy = (h.y - cam.y) * cam.scale;
+    const grad = fogCtx.createRadialGradient(sx, sy, h.r * cam.scale * 0.25, sx, sy, h.r * cam.scale);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fogCtx.fillStyle = grad;
+    fogCtx.beginPath(); fogCtx.arc(sx, sy, h.r * cam.scale, 0, 7); fogCtx.fill();
+  }
+  ctx.drawImage(fogCanvas, 0, 0);
+}
+
+/* =========================================================
+   17. HUD更新
+========================================================= */
+function updateHUD() {
+  $('hud-stage').textContent = game.stage.name + (game.hard ? ' 🔥' : '');
+  $('hud-time').textContent = fmtTime(game.t);
+  const fill = $('stamina-fill');
+  fill.style.width = player.stamina + '%';
+  fill.classList.toggle('low', player.stamina < 25);
+  $('hud-keys').textContent = game.stage.needKeys > 0
+    ? `🔑 ${game.keysGot}/${game.stage.needKeys}` : (player.flashlight ? '🔦' : '');
+  $('hud-obj').textContent = '目標：' + (game.keysGot < game.stage.needKeys
+    ? `鍵を探す（${game.keysGot}/${game.stage.needKeys}）` : '出口から脱出！');
+
+  // アイテム欄
+  let html = '';
+  ITEM_ORDER.forEach((t, i) => {
+    const n = player.items[t];
+    if (n > 0) html += `<span class="item-chip${i === player.sel ? ' sel' : ''}">${ITEM_LABEL[t]}×${n}</span>`;
+  });
+  if (html) html += `<span class="item-chip">Space:使用 Q:切替</span>`;
+  $('hud-items').innerHTML = html;
+
+  // ヒント
+  if (game.hintT > 0) { game.hintT -= 1 / 60; }
+  let hint = game.hintT > 0 && game.hintOverride ? game.hintOverride : game.stage.hint;
+  if (player.hidden) hint = '👀 隠れ中… [E]で出る';
+  else if (onHideSpot()) hint = '[E] で隠れる！';
+  $('hud-hint').textContent = hint;
+}
+
+/* =========================================================
+   18. ゲームフロー
+========================================================= */
+function showScreen(id) {
+  ['title', 'stage-intro', 'pause', 'gameover', 'clear', 'allclear', 'ach-panel']
+    .forEach(s => $(s).classList.add('hidden'));
+  if (id) $(id).classList.remove('hidden');
+}
+
+function startStage(idx) {
+  game.stageIdx = idx;
+  game.stage = STAGES[idx];
+  const { start, teachers, items } = loadMap(game.stage);
+  resetPlayer(start);
+  game.teachers = teachers.map(t => new Teacher(t.x, t.y, t.type));
+  game.items = items;
+  game.erasers = []; game.projs = []; game.actors = [];
+  game.particles = []; game.screenParticles = []; game.floats = [];
+  game.t = 0; game.keysGot = 0;
+  game.dark = game.stage.dark; game.darkTimer = 0;
+  game.chimePause = 0;
+  game.eventT = rand(10, 18);
+  game.broadcastT = game.stage.broadcastEvery ? 12 : 0;
+  game.shake = 0; game.danger = 0; game.heartT = 0;
+  game.wasChased = false;
+  game.hintOverride = null; game.hintT = 0;
+  cam.scale = 1;
+  cam.x = clamp(player.x - VIEW_W / 2, 0, Math.max(0, map.w * TILE - VIEW_W));
+  cam.y = clamp(player.y - VIEW_H / 2, 0, Math.max(0, map.h * TILE - VIEW_H));
+
+  // 導入演出
+  $('intro-title').textContent = game.stage.name + (game.hard ? ' 🔥HARD' : '');
+  $('intro-sub').textContent = game.stage.rooms;
+  $('intro-obj').textContent = '目標：' + (game.stage.needKeys > 0
+    ? `鍵を${game.stage.needKeys}本見つけて脱出せよ` : '出口から脱出せよ');
+  $('intro-call').textContent = `${userName()}、急げ！`;
+  showScreen('stage-intro');
+  $('hud').classList.remove('hidden');
+  $('touch-controls').classList.remove('hidden');
+  $('bigtext').classList.add('hidden');
+  game.state = 'intro';
+  game.introT = 2.3;
+  playBGM();
+}
+
+function pauseGame() {
+  if (game.state !== 'play') return;
+  game.state = 'pause';
+  showScreen('pause');
+}
+function resumeGame() {
+  if (game.state !== 'pause') return;
+  game.state = 'play';
+  showScreen(null);
+}
+
+function caught(teacher, msg) {
+  if (game.state !== 'play') return;
+  game.state = 'caught';
+  game.caughtT = 1.4;
+  game.shake = 14;
+  save.stats.deaths++; writeSave();
+  playSE('caught');
+  stopBGM();
+  $('redflash').classList.remove('flash');
+  void $('redflash').offsetWidth; // アニメ再発火
+  $('redflash').classList.add('flash');
+  showBig(msg, 'danger');
+  $('go-sub').textContent = `${teacher.label}「放課後に廊下をうろつかない！」 — ${userName()}は捕まった…`;
+}
+
+function stageClear() {
+  if (game.state !== 'play') return;
+  game.state = 'clear';
+  game.clearT = 1.8;
+  playSE('clear');
+  spawnConfetti();
+  showBig(`${userName()}は逃げ切った！`, 'happy');
+
+  // 記録更新
+  const stageNum = game.stageIdx + 1;
+  const bestTable = game.hard ? save.bestHard : save.best;
+  const prev = bestTable[stageNum];
+  const isNewBest = !prev || game.t < prev;
+  if (isNewBest) bestTable[stageNum] = game.t;
+  save.cleared = Math.max(save.cleared, stageNum);
+  save.stats.clears++;
+
+  // 実績
+  unlockAch('first');
+  if (game.t <= 30) unlockAch('speed');
+  if (!game.wasChased) unlockAch('ghost');
+  if (stageNum === 10) {
+    unlockAch('all');
+    if (game.hard) unlockAch('hardboss');
+  }
+  writeSave();
+
+  $('clear-title').textContent = `${game.stage.name} クリア！`;
+  $('clear-time').textContent = 'タイム ' + fmtTime(game.t);
+  $('clear-best').textContent = isNewBest
+    ? '✨ ベストタイム更新！'
+    : `ベスト ${fmtTime(prev)}`;
+  $('btn-next').classList.toggle('hidden', stageNum >= 10);
+}
+
+function afterClearScreen() {
+  if (game.stageIdx + 1 >= 10) {
+    // 全クリア画面
+    const total = Object.values(game.hard ? save.bestHard : save.best).reduce((a, b) => a + b, 0);
+    $('ac-msg').textContent = `${userName()}は学校から完全に脱出した！！`;
+    $('ac-stats').innerHTML =
+      `クリア回数：${save.stats.clears}回<br>` +
+      `捕まった回数：${save.stats.deaths}回<br>` +
+      `隠れた回数：${save.stats.hides}回<br>` +
+      `実績：${Object.keys(save.ach).length} / ${ACHIEVEMENTS.length}<br>` +
+      (Object.keys(game.hard ? save.bestHard : save.best).length >= 10
+        ? `合計ベストタイム：${fmtTime(total)}` : '') +
+      (game.hard ? '<br>🔥 ハードモード制覇！' : '<br>🔥 ハードモードにも挑戦してみよう！');
+    showScreen('allclear');
+  } else {
+    showScreen('clear');
+  }
+}
+
+function toTitle() {
+  game.state = 'title';
+  stopBGM();
+  $('hud').classList.add('hidden');
+  $('touch-controls').classList.add('hidden');
+  $('bigtext').classList.add('hidden');
+  $('banner').classList.add('hidden');
+  buildTitle();
+  showScreen('title');
+}
+
+/* ---------- タイトル画面構築 ---------- */
+function buildTitle() {
+  $('name-input').value = save.name;
+  $('hard-mode').checked = save.hard;
+  // ステージセレクト
+  const sel = $('stage-select');
+  sel.innerHTML = '';
+  for (let i = 0; i < 10; i++) {
+    const b = document.createElement('button');
+    b.className = 'stage-btn';
+    b.textContent = i + 1;
+    const unlocked = i < save.cleared + 1;
+    if (i + 1 === 10) b.classList.add('boss');
+    if (i < save.cleared) b.classList.add('cleared');
+    if (!unlocked) { b.classList.add('locked'); b.disabled = true; b.textContent = '🔒'; }
+    const best = save.best[i + 1];
+    b.title = best ? `ベスト ${fmtTime(best)}` : (unlocked ? '未クリア' : 'ロック中');
+    b.onclick = () => { applyTitleForm(); startStage(i); };
+    sel.appendChild(b);
+  }
+  $('best-summary').textContent = `クリア ${save.cleared}/10 ｜ 実績 ${Object.keys(save.ach).length}/${ACHIEVEMENTS.length}`;
+}
+function applyTitleForm() {
+  save.name = $('name-input').value.trim().slice(0, 10);
+  save.hard = $('hard-mode').checked;
+  game.hard = save.hard;
+  writeSave();
+  // 隠し実績：名前が三輪
+  if (['三輪', 'みわ', 'ミワ', 'miwa'].includes(save.name.toLowerCase ? save.name.toLowerCase() : save.name)) {
+    unlockAch('miwa');
+    showBanner('三輪先生同士の戦いが始まる…！', 2500);
+  }
+}
+function buildAchList() {
+  const ul = $('ach-list');
+  ul.innerHTML = '';
+  for (const a of ACHIEVEMENTS) {
+    const li = document.createElement('li');
+    const got = save.ach[a.id];
+    li.className = got ? 'unlocked' : '';
+    li.innerHTML = `<b>${got ? '🏆 ' + a.name : '❓ ' + a.name}</b>${got ? a.desc : (a.id === 'miwa' ? '？？？' : a.desc)}`;
+    ul.appendChild(li);
+  }
+}
+
+/* ---------- ボタン等のイベント ---------- */
+function bindUI() {
+  $('btn-start').onclick = () => { applyTitleForm(); startStage(Math.min(save.cleared, 9)); };
+  $('name-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { applyTitleForm(); startStage(Math.min(save.cleared, 9)); }
+    e.stopPropagation();
+  });
+  $('btn-ach').onclick = () => { buildAchList(); $('ach-panel').classList.remove('hidden'); };
+  $('btn-ach-close').onclick = () => $('ach-panel').classList.add('hidden');
+  $('btn-resume').onclick = resumeGame;
+  $('btn-retry-p').onclick = () => startStage(game.stageIdx);
+  $('btn-title-p').onclick = toTitle;
+  $('btn-retry').onclick = () => startStage(game.stageIdx);
+  $('btn-title-g').onclick = toTitle;
+  $('btn-next').onclick = () => startStage(game.stageIdx + 1);
+  $('btn-retry-c').onclick = () => startStage(game.stageIdx);
+  $('btn-title-c').onclick = toTitle;
+  $('btn-title-a').onclick = toTitle;
+
+  // 隠し要素：学校の絵文字を10回クリックで猫実績
+  let schoolClicks = 0;
+  $('title-school').onclick = () => {
+    schoolClicks++;
+    playSE('meow');
+    if (schoolClicks >= 10) unlockAch('cat');
+  };
+}
+
+/* =========================================================
+   19. メインループ
+========================================================= */
+let lastTime = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.033, (now - lastTime) / 1000 || 0.016);
+  lastTime = now;
+
+  // Escキー
+  if (pressed.has('Escape')) {
+    if (game.state === 'play') pauseGame();
+    else if (game.state === 'pause') resumeGame();
+  }
+
+  switch (game.state) {
+    case 'intro':
+      game.introT -= dt;
+      if (game.introT <= 0) {
+        showScreen(null);
+        game.state = 'play';
+        showBig(`${userName()}、急げ！`, 'happy', 1300);
+      }
+      break;
+
+    case 'play': {
+      game.t += dt;
+      updatePlayer(dt);
+      for (const t of game.teachers) {
+        t.update(dt);
+        if (game.state !== 'play') break; // 捕まった
+      }
+      updateProjs(dt);
+      updateActors(dt);
+      updateEvents(dt);
+
+      // 危険度（最も近い先生との距離 → ビネット・心拍・揺れ）
+      let nearest = Infinity, chasing = false;
+      for (const t of game.teachers) {
+        if (t.stunT > 0) continue;
+        const d = dist(t.x, t.y, player.x, player.y);
+        nearest = Math.min(nearest, d);
+        if (t.state === 'chase' || t.state === 'flush') chasing = true;
+      }
+      const dangerDist = chasing ? 380 : 200;
+      game.danger = player.hidden && !chasing ? 0 : clamp(1 - nearest / dangerDist, 0, 1);
+      if (game.danger > 0.1) {
+        game.heartT -= dt;
+        if (game.heartT <= 0) {
+          playSE('heartbeat');
+          game.heartT = lerp(1.1, 0.4, game.danger);
+        }
+        if (game.danger > 0.45) game.shake = Math.max(game.shake, game.danger * 2.2);
+      }
+      updateHUD();
+      break;
+    }
+
+    case 'caught':
+      game.caughtT -= dt;
+      if (game.caughtT <= 0 && $('gameover').classList.contains('hidden')) showScreen('gameover');
+      break;
+
+    case 'clear':
+      game.clearT -= dt;
+      updateActors(dt);
+      if (game.clearT <= 0 && $('clear').classList.contains('hidden') && $('allclear').classList.contains('hidden')) {
+        $('bigtext').classList.add('hidden');
+        afterClearScreen();
+      }
+      break;
+  }
+
+  updateParticles(dt);
+  game.shake = Math.max(0, game.shake - dt * 22);
+  if (game.state !== 'title') {
+    updateCamera(dt);
+    render();
+  }
+  pressed.clear();
+}
+
+/* ---------- 起動 ---------- */
+loadSave();
+game.hard = save.hard;
+bindUI();
+bindTouchControls();
+buildTitle();
+showScreen('title');
+requestAnimationFrame(frame);
+
+</script>
 </body>
 </html>

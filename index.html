@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>逃げろ！三輪先生</title>
+<!-- フォント（オフラインでも代替フォントで動作します） -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="game-wrap">
+  <!-- ゲーム本体キャンバス -->
+  <canvas id="game" width="960" height="576"></canvas>
+
+  <!-- ============ HUD（プレイ中UI） ============ -->
+  <div id="hud" class="hidden">
+    <div id="hud-left">
+      <div id="hud-stage">STAGE 1</div>
+      <div id="hud-time">00:00.0</div>
+    </div>
+    <div id="hud-right">
+      <div id="stamina-wrap" title="スタミナ">
+        <div id="stamina-label">スタミナ</div>
+        <div id="stamina-bar"><div id="stamina-fill"></div></div>
+      </div>
+      <div id="hud-keys">🔑 0/0</div>
+      <div id="hud-obj">目標：昇降口から脱出</div>
+    </div>
+    <div id="hud-items"></div>
+    <div id="hud-hint"></div>
+  </div>
+
+  <!-- イベント告知バナー / 大テキスト / 実績トースト / 赤フラッシュ -->
+  <div id="banner" class="hidden"></div>
+  <div id="bigtext" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+  <div id="redflash"></div>
+
+  <!-- ============ スマホ用タッチコントロール（PCではCSSで非表示） ============ -->
+  <div id="touch-controls" class="hidden">
+    <div id="tc-pause" class="tc-btn tc-pause" aria-label="ポーズ">⏸</div>
+    <div id="tc-joy-zone">
+      <div id="tc-joy-base"><div id="tc-joy-knob"></div></div>
+    </div>
+    <div id="tc-actions">
+      <button id="tc-swap" class="tc-btn tc-round tc-swap" type="button">🔄<span>切替</span></button>
+      <button id="tc-use" class="tc-btn tc-round tc-use" type="button">✨<span>使う</span></button>
+      <button id="tc-hide" class="tc-btn tc-round tc-hide" type="button">🚪<span>隠れる</span></button>
+      <button id="tc-dash" class="tc-btn tc-round tc-dash" type="button">💨<span>ダッシュ</span></button>
+    </div>
+    <div id="tc-rotate-hint">📱 端末を横向きにすると遊びやすくなります</div>
+  </div>
+
+  <!-- ============ タイトル画面 ============ -->
+  <div id="title" class="screen">
+    <div class="title-inner">
+      <div id="title-school" title="？？？">🏫</div>
+      <h1 class="game-title"><span>逃げろ！</span><br>三輪先生</h1>
+      <p class="title-sub">— 放課後ステルスアクション —</p>
+
+      <div class="title-form">
+        <label for="name-input">きみの名前</label>
+        <input id="name-input" type="text" maxlength="10" placeholder="名前を入力" autocomplete="off">
+        <label class="hard-label"><input type="checkbox" id="hard-mode"> 🔥 ハードモード（先生強化）</label>
+        <button id="btn-start" class="btn btn-big">▶ START</button>
+      </div>
+
+      <div id="stage-select-wrap">
+        <p class="section-label">ステージセレクト（タイムアタック）</p>
+        <div id="stage-select"></div>
+      </div>
+
+      <div class="howto">
+        <p class="section-label">あそびかた</p>
+        <ul>
+          <li><b>WASD / 矢印キー</b>：移動</li>
+          <li><b>Shift</b>：ダッシュ（スタミナ消費・足音で先生が来る！）</li>
+          <li><b>E</b>：ロッカー・机・カーテンなどに隠れる / 出る</li>
+          <li><b>Space</b>：アイテム使用　<b>Q</b>：アイテム切替</li>
+          <li><b>Esc</b>：ポーズ</li>
+          <li>三輪先生の視界（黄色いライト）に入ると疑われる。追われたら隠れてやり過ごせ！</li>
+          <li>📱 スマホ・タブレットでは画面下の仮想パッド＋ボタンで操作できます</li>
+        </ul>
+      </div>
+
+      <div class="title-footer">
+        <button id="btn-ach" class="btn btn-small">🏆 実績</button>
+        <span id="best-summary"></span>
+      </div>
+      <p class="asset-note">assets/images・assets/sounds に画像/音声を置くと自動で差し替わります</p>
+    </div>
+  </div>
+
+  <!-- 実績パネル -->
+  <div id="ach-panel" class="screen hidden">
+    <div class="panel-box">
+      <h2>🏆 実績</h2>
+      <ul id="ach-list"></ul>
+      <button id="btn-ach-close" class="btn">とじる</button>
+    </div>
+  </div>
+
+  <!-- ステージ導入 -->
+  <div id="stage-intro" class="screen hidden">
+    <div class="intro-box">
+      <h2 id="intro-title">STAGE 1</h2>
+      <p id="intro-sub">教室 → 昇降口</p>
+      <p id="intro-obj">目標：昇降口から脱出せよ</p>
+      <p id="intro-call">急げ！</p>
+    </div>
+  </div>
+
+  <!-- ポーズ -->
+  <div id="pause" class="screen hidden">
+    <div class="panel-box">
+      <h2>⏸ ポーズ</h2>
+      <button id="btn-resume" class="btn btn-big">つづける</button>
+      <button id="btn-retry-p" class="btn">やりなおす</button>
+      <button id="btn-title-p" class="btn">タイトルへ</button>
+      <p class="pause-keys">WASD:移動 / Shift:ダッシュ / E:隠れる / Space:アイテム / Q:切替</p>
+    </div>
+  </div>
+
+  <!-- ゲームオーバー -->
+  <div id="gameover" class="screen hidden">
+    <div class="panel-box go-box">
+      <h2 id="go-text">三輪先生に見つかった！！</h2>
+      <p id="go-sub"></p>
+      <button id="btn-retry" class="btn btn-big">もう一度挑戦</button>
+      <button id="btn-title-g" class="btn">タイトルへ</button>
+    </div>
+  </div>
+
+  <!-- ステージクリア -->
+  <div id="clear" class="screen hidden">
+    <div class="panel-box clear-box">
+      <h2 id="clear-title">逃げ切った！</h2>
+      <p id="clear-time">タイム 00:00.0</p>
+      <p id="clear-best"></p>
+      <button id="btn-next" class="btn btn-big">つぎのステージへ ▶</button>
+      <button id="btn-retry-c" class="btn">もう一度（タイムアタック）</button>
+      <button id="btn-title-c" class="btn">タイトルへ</button>
+    </div>
+  </div>
+
+  <!-- 全クリア -->
+  <div id="allclear" class="screen hidden">
+    <div class="panel-box allclear-box">
+      <h2>🎓 完全下校達成！！</h2>
+      <p id="ac-msg"></p>
+      <div id="ac-stats"></div>
+      <button id="btn-title-a" class="btn btn-big">タイトルへ</button>
+    </div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
